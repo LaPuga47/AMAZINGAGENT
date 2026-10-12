@@ -1,0 +1,49 @@
+<template>
+    <div class="slds-box slds-theme_default headroom-card">
+        <template if:true={isNoData}>
+            <p class="slds-text-title_bold">{noDataHeading}</p>
+            <p class="slds-text-body_regular slds-m-top_x-small">{noDataMessage}</p>
+        </template>
+
+        <template if:false={isNoData}>
+            <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center">
+                <div>
+                    <p class="slds-text-heading_small">{titleText}</p>
+                    <template if:true={yearText}>
+                        <p class="slds-text-body_small slds-text-color_weak">{yearText}</p>
+                    </template>
+                </div>
+                <span class={statusBadgeClass}>{statusText}</span>
+            </div>
+
+            <div class="slds-m-top_medium slds-text-align_center headroom-headline">
+                <p class="slds-text-body_small slds-text-color_weak">Available Headroom</p>
+                <p class="slds-text-heading_large">{availableHeadroomText}</p>
+            </div>
+
+            <table class="slds-table slds-table_bordered slds-m-top_medium">
+                <tbody>
+                    <template for:each={figureRows} for:item="row">
+                        <tr key={row.key}>
+                            <td>{row.label}</td>
+                            <td class="slds-text-align_right">{row.value}</td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+
+            <template if:true={budgetLinesText}>
+                <p class="slds-text-body_small slds-text-color_weak slds-m-top_small">{budgetLinesText}</p>
+            </template>
+
+            <template if:true={hasNextAvailableYear}>
+                <p class="slds-text-body_small slds-m-top_small">{nextAvailableYearText}</p>
+            </template>
+
+            <template if:true={hasDataQualityNote}>
+                <p class="slds-text-body_small slds-text-color_weak slds-m-top_small slds-p-top_x-small
+                    slds-border_top">{dataQualityNote}</p>
+            </template>
+        </template>
+    </div>
+</template>

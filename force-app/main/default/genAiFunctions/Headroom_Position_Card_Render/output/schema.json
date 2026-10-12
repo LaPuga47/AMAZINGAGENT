@@ -1,0 +1,15 @@
+{
+  "unevaluatedProperties" : false,
+  "properties" : {
+    "Options" : {
+      "title" : "Options",
+      "description" : "Deterministic structured payload for the Headroom Position Card (Custom Lightning Type) — the same governed figures as the text answer, never recalculated.",
+      "lightning:type" : "c__headroomPositionCardFlow",
+      "lightning:isPII" : false,
+      "copilotAction:isDisplayable" : true,
+      "copilotAction:isUsedByPlanner" : true,
+      "copilotAction:useHydratedPrompt" : false
+    }
+  },
+  "lightning:type" : "lightning__objectType"
+}

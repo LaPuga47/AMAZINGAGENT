@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<GenAiFunction xmlns="http://soap.sforce.com/2006/04/metadata">
+    <description>Resolves a Headroom category/program to its governed Budget Line population, sums the governed financial fields, and renders the result as a visual Headroom Position Card. Use for single-scope Headroom capacity questions (country + program/dimension + year).</description>
+    <developerName>Headroom_Position_Card_Render</developerName>
+    <invocationTarget>Headroom_Position_Card_Render</invocationTarget>
+    <invocationTargetType>flow</invocationTargetType>
+    <isConfirmationRequired>false</isConfirmationRequired>
+    <isIncludeInProgressIndicator>true</isIncludeInProgressIndicator>
+    <localDeveloperName>Headroom_Position_Card_Render</localDeveloperName>
+    <masterLabel>Headroom Position Card Render</masterLabel>
+    <progressIndicatorMessage>Checking the Headroom position...</progressIndicatorMessage>
+</GenAiFunction>

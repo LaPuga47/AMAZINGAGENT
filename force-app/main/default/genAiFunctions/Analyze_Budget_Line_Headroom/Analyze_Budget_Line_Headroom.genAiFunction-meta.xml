@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<GenAiFunction xmlns="http://soap.sforce.com/2006/04/metadata">
+    <description>Resolves a Headroom category/program to its governed Budget Line population and sums Budget Amount, Secured/Likely/Pipeline/Forecast Funding, Secured/Forecast Headroom, and Headroom Status across all qualifying lines for a country and fiscal year.</description>
+    <developerName>Analyze_Budget_Line_Headroom</developerName>
+    <invocationTarget>AmaizeAnalyzeHeadroom</invocationTarget>
+    <invocationTargetType>apex</invocationTargetType>
+    <isConfirmationRequired>false</isConfirmationRequired>
+    <isIncludeInProgressIndicator>true</isIncludeInProgressIndicator>
+    <localDeveloperName>Analyze_Budget_Line_Headroom</localDeveloperName>
+    <masterLabel>Analyze Budget Line Headroom</masterLabel>
+    <progressIndicatorMessage>Checking the Headroom position...</progressIndicatorMessage>
+</GenAiFunction>

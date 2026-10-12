@@ -44,6 +44,8 @@ public with sharing class AmaizeAnalyzeHeadroom {
         public String headroomJson;
         @InvocableVariable(label='Found' description='True when the request resolved to a governed result (aggregated lines or a governed zero category).')
         public Boolean found;
+        @InvocableVariable(label='Headroom Card' description='Deterministic structured payload for the Headroom Position Card (Custom Lightning Type) — the same governed figures as Summary/Detail/Headroom JSON, never recalculated. Populated for every outcome, including no-data states.')
+        public HeadroomCardPayload card;
     }
 
     @InvocableMethod(
@@ -90,6 +92,7 @@ public with sharing class AmaizeAnalyzeHeadroom {
                 r.summary = foundConversational(a, nextYear, potential);   // default: concise business answer
                 r.detail = foundDetail(a);            // full breakdown, on demand only
                 r.headroomJson = foundJson(a);
+                r.card = HeadroomCardService.buildCard(a, nextYear, potential, null);
             }
             when ZERO {
                 r.found = true;
@@ -97,6 +100,7 @@ public with sharing class AmaizeAnalyzeHeadroom {
                 r.summary = zeroConversational(a);
                 r.detail = zeroDetail(a);
                 r.headroomJson = '{"category":"' + a.category + '","status":"Not Applicable","budgetLinesIncluded":0}';
+                r.card = HeadroomCardService.buildCard(a, null, null, null);
             }
             when NOT_CONFIGURED {
                 r.found = false;
@@ -106,6 +110,7 @@ public with sharing class AmaizeAnalyzeHeadroom {
                     + 'Please ask Grants Finance to configure a Headroom rule for that category.';
                 r.detail = r.summary;
                 r.headroomJson = '{"status":"NOT_CONFIGURED"}';
+                r.card = HeadroomCardService.buildCard(a, null, null, r.summary);
             }
             when NONE {
                 r.found = false;
@@ -115,6 +120,7 @@ public with sharing class AmaizeAnalyzeHeadroom {
                     + ', so I cannot determine the funding gap.';
                 r.detail = r.summary;
                 r.headroomJson = '{"status":"NONE","budgetLinesIncluded":0}';
+                r.card = HeadroomCardService.buildCard(a, null, null, r.summary);
             }
             when AMBIGUOUS {
                 r.found = false;
@@ -125,6 +131,7 @@ public with sharing class AmaizeAnalyzeHeadroom {
                     + HeadroomFormat.humanJoin(a.candidateDimensions).replace(' and ', ' or ') + '?';
                 r.detail = r.summary;
                 r.headroomJson = '{"status":"AMBIGUOUS"}';
+                r.card = HeadroomCardService.buildCard(a, null, null, r.summary);
             }
             when NOT_FOUND {
                 r.found = false;
@@ -133,6 +140,7 @@ public with sharing class AmaizeAnalyzeHeadroom {
                     + 'dimensions for ' + a.country + (a.fiscalYear != null ? ' in ' + a.fiscalYear : '') + '.';
                 r.detail = r.summary;
                 r.headroomJson = '{"status":"NOT_FOUND"}';
+                r.card = HeadroomCardService.buildCard(a, null, null, r.summary);
             }
             when else { // NEEDS_INFO
                 r.found = false;
@@ -141,6 +149,7 @@ public with sharing class AmaizeAnalyzeHeadroom {
                     + HeadroomFormat.humanJoin(a.missing) + '.';
                 r.detail = r.summary;
                 r.headroomJson = '{"status":"NEEDS_INFO"}';
+                r.card = HeadroomCardService.buildCard(a, null, null, r.summary);
             }
         }
         return r;
@@ -216,8 +225,12 @@ public with sharing class AmaizeAnalyzeHeadroom {
         }
     }
 
-    /** Potential (Likely/Pipeline) opportunities that the stored Budget Line rollup does NOT reflect. */
-    private static List<CompetingGrant> potentialOpps(HeadroomAggregate a, CompetingGrantsResult cg) {
+    /**
+     * Potential (Likely/Pipeline) opportunities that the stored Budget Line rollup does NOT
+     * reflect. Public so HeadroomCardService can surface the identical reconciliation on the
+     * Headroom Position Card's dataQualityNote — one detection, two presentations.
+     */
+    public static List<CompetingGrant> potentialOpps(HeadroomAggregate a, CompetingGrantsResult cg) {
         List<CompetingGrant> opps = new List<CompetingGrant>();
         if (cg == null) { return opps; }
         Decimal storedLP = nz(a.likelyFunding) + nz(a.pipelineFunding);

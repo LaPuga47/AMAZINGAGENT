@@ -1,0 +1,5 @@
+{
+  "title" : "Headroom Position Card",
+  "description" : "Deterministic funding-headroom position for one Country / Program / Year, sourced verbatim from HeadroomCardPayload — no figure is calculated by this type or its renderer.",
+  "lightning:type" : "@apexClassType/c__HeadroomCardPayload"
+}

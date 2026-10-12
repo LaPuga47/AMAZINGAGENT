@@ -1,0 +1,5 @@
+{
+  "title" : "Headroom Position Card (Flow)",
+  "description" : "Deterministic Headroom Position Card JSON transported via the Headroom_Position_Card_Render Flow — presentation-only; every figure originates from the existing governed Headroom Apex logic (HeadroomCardService.buildCard/toJson), never recalculated here.",
+  "lightning:type" : "@apexClassType/c__HeadroomPositionCardData"
+}

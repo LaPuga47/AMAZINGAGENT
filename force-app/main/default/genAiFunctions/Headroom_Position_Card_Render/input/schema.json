@@ -1,0 +1,55 @@
+{
+  "unevaluatedProperties" : false,
+  "properties" : {
+    "country" : {
+      "title" : "country",
+      "description" : "Country of the Budget Lines, e.g. Kenya. Authoritative filter. Required.",
+      "lightning:type" : "lightning__textType",
+      "lightning:isPII" : false,
+      "copilotAction:isUserInput" : false
+    },
+    "dimensionName" : {
+      "title" : "dimensionName",
+      "description" : "Optional: the dimension the value belongs to (Department, Cost Category, Cost Type, Sub-Unit, or Business Unit). Leave blank to auto-detect.",
+      "lightning:type" : "lightning__textType",
+      "lightning:isPII" : false,
+      "copilotAction:isUserInput" : false
+    },
+    "dimensionValue" : {
+      "title" : "dimensionValue",
+      "description" : "DIMENSION MODE: an explicit Budget Line dimension value the user named, e.g. \"Crop Insurance\". Pass only for a specific lower-level dimension, not a standard program.",
+      "lightning:type" : "lightning__textType",
+      "lightning:isPII" : false,
+      "copilotAction:isUserInput" : false
+    },
+    "extraDimensionName" : {
+      "title" : "extraDimensionName",
+      "description" : "Optional dimension name for the second value (Department / Cost Category / Cost Type / Sub-Unit / Business Unit).",
+      "lightning:type" : "lightning__textType",
+      "lightning:isPII" : false,
+      "copilotAction:isUserInput" : false
+    },
+    "extraDimensionValue" : {
+      "title" : "extraDimensionValue",
+      "description" : "Optional second explicit dimension value, for combined filters (e.g. Department = Market Access AND Cost Category = Staff Costs).",
+      "lightning:type" : "lightning__textType",
+      "lightning:isPII" : false,
+      "copilotAction:isUserInput" : false
+    },
+    "fiscalYear" : {
+      "title" : "fiscalYear",
+      "description" : "Fiscal year, e.g. 2027. Defaults to the current scenario when omitted.",
+      "lightning:type" : "lightning__numberType",
+      "lightning:isPII" : false,
+      "copilotAction:isUserInput" : false
+    },
+    "program" : {
+      "title" : "program",
+      "description" : "Standard Headroom category / program for PROGRAM MODE, e.g. Core Program, Rural Retail, Market Access, Trees, System Change Extension, Unrestricted, Working Capital. Leave blank for a pure DIMENSION MODE query.",
+      "lightning:type" : "lightning__textType",
+      "lightning:isPII" : false,
+      "copilotAction:isUserInput" : false
+    }
+  },
+  "lightning:type" : "lightning__objectType"
+}
