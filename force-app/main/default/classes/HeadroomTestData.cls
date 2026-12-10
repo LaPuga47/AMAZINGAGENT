@@ -6,9 +6,19 @@
  * identifying dimensions), and — for the allocation cases — the full
  * Account -> GiftCommitment -> Restriction (+ Fund) -> Allocation chain the org uses.
  *
- * GiftCommitments are created WITHOUT an Opportunity so Allocation.Probability__c is
- * null; that keeps the "Classify Allocation Type by Probability" flow from firing, so
- * the Allocation_Type__c we set stands. No SeeAllData.
+ * No SeeAllData.
+ *
+ * ORG AUTOMATION. Three record-triggered flows normally maintain fields these fixtures rely on:
+ *   - "Budget Line Unique Composite Key"  sets Budget_Line__c.Budget_Line_Unique_Key__c;
+ *   - "Automatically Classify Allocation Type by Opportunity Probability" sets
+ *     Allocation_Type__c (and Allocation_Status__c = Approved for Secured);
+ *   - "Allocation - Budget Line Linking"  links an Allocation to the Budget Line whose key
+ *     equals its Allocation_Match_Key__c (Budget_Line__c, Allocation_Date__c, line Matched__c).
+ * Those flows are not active in every org. After each insert the factory checks whether the
+ * automation ran and, only where it did not, applies the SAME rules itself
+ * (applyLineAutomation / applyAllocationAutomation). With the flows active this is a no-op,
+ * so fixtures end in the same state either way. HeadroomAutomationIntegrationTest switches the
+ * emulation off (emulateAutomation = false) to verify the real flows.
  *
  * The Relationship Manager is the donor Account's Guardian (Account_Guardian__c, a Contact).
  * Opportunities carry no Country/Theme tag or Guardian text field — those Opportunity fields
@@ -18,6 +28,12 @@
 public class HeadroomTestData {
 
     public static final String FY = '2027';
+
+    /**
+     * When true (default), fill in flow-maintained fields only where the org's automation did
+     * not run. HeadroomAutomationIntegrationTest sets this false to test the real flows.
+     */
+    public static Boolean emulateAutomation = true;
 
     /** Insert the one current budget scenario for FY2027. */
     public static Budget_Scenario__c makeCurrentScenario() {
@@ -49,6 +65,7 @@ public class HeadroomTestData {
             Likely_Funding__c = likely,
             Pipeline_Funding__c = pipeline);
         insert bl;
+        applyLineAutomation(new Set<Id>{ bl.Id });
         return requery(bl.Id);
     }
 
@@ -70,6 +87,7 @@ public class HeadroomTestData {
             Likely_Funding__c = likely,
             Pipeline_Funding__c = pipeline);
         insert bl;
+        applyLineAutomation(new Set<Id>{ bl.Id });
         return requery(bl.Id);
     }
 
@@ -137,7 +155,104 @@ public class HeadroomTestData {
             a.Budget_Line__c = budgetLineId;
         }
         insert a;
+        applyAllocationAutomation(new Set<Id>{ a.Id });
         return a;
+    }
+
+    /* ---------------- org automation (applied only where it did not run) ---------------- */
+
+    /**
+     * "Budget Line Unique Composite Key" rule: Budget_Line_Unique_Key__c =
+     * UPPER(TRIM(TEXT(FY))) | Country | Business Unit | Sub-Unit | Cost Type | Department | Cost Category.
+     * Applied only to lines whose key is still blank (i.e. the before-save flow did not run).
+     */
+    public static void applyLineAutomation(Set<Id> lineIds) {
+        if (!emulateAutomation || lineIds == null || lineIds.isEmpty()) { return; }
+        List<Budget_Line__c> toUpdate = new List<Budget_Line__c>();
+        for (Budget_Line__c bl : [
+                SELECT Id, Fiscal_Year__c, Country__c, BusinessUnit__c, Sub__c, Cost_Type__c,
+                       Department__c, Cost_Category__c, Budget_Line_Unique_Key__c
+                FROM Budget_Line__c WHERE Id IN :lineIds]) {
+            if (bl.Budget_Line_Unique_Key__c == null) {
+                bl.Budget_Line_Unique_Key__c = String.join(new List<String>{
+                    keySegment(bl.Fiscal_Year__c), keySegment(bl.Country__c), keySegment(bl.BusinessUnit__c),
+                    keySegment(bl.Sub__c), keySegment(bl.Cost_Type__c), keySegment(bl.Department__c),
+                    keySegment(bl.Cost_Category__c) }, '|');
+                toUpdate.add(bl);
+            }
+        }
+        if (!toUpdate.isEmpty()) { update toUpdate; }
+    }
+
+    private static String keySegment(String value) {
+        return value == null ? '' : value.trim().toUpperCase();
+    }
+
+    /**
+     * The two Allocation after-save flows' rules, applied only where they did not run:
+     *   - Classification (when Probability__c is set and Allocation_Type__c is still blank):
+     *     100% -> Secured + Allocation_Status__c Approved; 50-99% -> Likely; otherwise Pipeline.
+     *   - Linking (when a Budget Line's unique key equals Allocation_Match_Key__c and the
+     *     allocation is not already linked to it): Budget_Line__c = that line,
+     *     Allocation_Date__c = today, and the line's Matched__c = true.
+     * Saving the result fires the same DLRS rollups the flows' own updates would.
+     */
+    public static void applyAllocationAutomation(Set<Id> allocationIds) {
+        if (!emulateAutomation || allocationIds == null || allocationIds.isEmpty()) { return; }
+        List<Allocation__c> allocs = [
+            SELECT Id, Probability__c, Allocation_Type__c, Allocation_Status__c,
+                   Allocation_Match_Key__c, Budget_Line__c, Allocation_Date__c
+            FROM Allocation__c WHERE Id IN :allocationIds];
+
+        Set<String> keys = new Set<String>();
+        for (Allocation__c a : allocs) {
+            if (String.isNotBlank(a.Allocation_Match_Key__c)) { keys.add(a.Allocation_Match_Key__c); }
+        }
+        Map<String, Id> lineByKey = new Map<String, Id>();
+        if (!keys.isEmpty()) {
+            for (Budget_Line__c bl : [
+                    SELECT Id, Budget_Line_Unique_Key__c FROM Budget_Line__c
+                    WHERE Budget_Line_Unique_Key__c IN :keys ORDER BY CreatedDate, Id]) {
+                String k = bl.Budget_Line_Unique_Key__c.toUpperCase();
+                if (!lineByKey.containsKey(k)) { lineByKey.put(k, bl.Id); }
+            }
+        }
+
+        List<Allocation__c> toUpdate = new List<Allocation__c>();
+        Set<Id> matchedLineIds = new Set<Id>();
+        for (Allocation__c a : allocs) {
+            Boolean changed = false;
+            if (a.Allocation_Type__c == null && a.Probability__c != null) {
+                if (a.Probability__c == 100) {
+                    a.Allocation_Type__c = 'Secured';
+                    a.Allocation_Status__c = 'Approved';
+                } else if (a.Probability__c >= 50 && a.Probability__c <= 99) {
+                    a.Allocation_Type__c = 'Likely';
+                } else {
+                    a.Allocation_Type__c = 'Pipeline';
+                }
+                changed = true;
+            }
+            Id lineId = String.isBlank(a.Allocation_Match_Key__c)
+                ? null : lineByKey.get(a.Allocation_Match_Key__c.toUpperCase());
+            if (lineId != null && (a.Budget_Line__c != lineId || a.Allocation_Date__c == null)) {
+                a.Budget_Line__c = lineId;
+                a.Allocation_Date__c = Date.today();
+                matchedLineIds.add(lineId);
+                changed = true;
+            }
+            if (changed) {
+                toUpdate.add(new Allocation__c(Id = a.Id, Allocation_Type__c = a.Allocation_Type__c,
+                    Allocation_Status__c = a.Allocation_Status__c, Budget_Line__c = a.Budget_Line__c,
+                    Allocation_Date__c = a.Allocation_Date__c));
+            }
+        }
+        if (!toUpdate.isEmpty()) { update toUpdate; }
+        if (!matchedLineIds.isEmpty()) {
+            List<Budget_Line__c> lines = new List<Budget_Line__c>();
+            for (Id lid : matchedLineIds) { lines.add(new Budget_Line__c(Id = lid, Matched__c = true)); }
+            update lines;
+        }
     }
 
     /** Grant probability that makes the classifier flow produce the wanted Allocation Type. */
@@ -226,6 +341,102 @@ public class HeadroomTestData {
                 Funds_Allocated__c = specs[i].funds, Budget_Line__c = budgetLineId));
         }
         insert allocs;
+        applyAllocationAutomation(new Map<Id, Allocation__c>(allocs).keySet());
+        return allocs;
+    }
+
+    /** One grant for makeGrantAllocations: its type, allocated funds, Relationship Manager and amount. */
+    public class GrantAllocSpec {
+        public String desiredType;
+        public Decimal funds;
+        public String guardianName;        // donor Account Guardian (Relationship Manager)
+        public Decimal opportunityAmount;  // optional; set via update, like makeOppAllocations
+        public GrantAllocSpec(String desiredType, Decimal funds, String guardianName, Decimal opportunityAmount) {
+            this.desiredType = desiredType;
+            this.funds = funds;
+            this.guardianName = String.isBlank(guardianName) ? DEFAULT_GUARDIAN : guardianName;
+            this.opportunityAmount = opportunityAmount;
+        }
+    }
+
+    /**
+     * Bulk form of makeOppAllocations for several grants, each with its OWN donor Account,
+     * Guardian and optional Opportunity Amount, all allocated directly to one Budget Line.
+     * Every object is inserted in ONE statement, so DLRS and org automation run once per object
+     * rather than once per grant (keeps multi-grant fixtures inside the SOQL governor limit).
+     */
+    public static List<Allocation__c> makeGrantAllocations(List<GrantAllocSpec> specs, Id budgetLineId,
+            String country, String businessUnit) {
+        Database.DMLOptions dml = new Database.DMLOptions();
+        dml.duplicateRuleHeader.allowSave = true;
+
+        List<Contact> newGuardians = new List<Contact>();
+        for (GrantAllocSpec sp : specs) {
+            if (!guardiansByName.containsKey(sp.guardianName)) {
+                Contact c = new Contact(LastName = sp.guardianName);
+                guardiansByName.put(sp.guardianName, c);
+                newGuardians.add(c);
+            }
+        }
+        if (!newGuardians.isEmpty()) { Database.insert(newGuardians, dml); }
+
+        Id rt = businessAccountRecordTypeId();
+        List<Account> accounts = new List<Account>();
+        for (GrantAllocSpec sp : specs) {
+            donorCounter++;
+            Account a = new Account(
+                Name = 'HR Grant Donor ' + donorCounter, Type = 'Foundation',
+                Account_Guardian__c = guardiansByName.get(sp.guardianName).Id,
+                BillingCity = 'Nairobi', BillingCountry = 'Kenya');
+            if (rt != null) { a.RecordTypeId = rt; }
+            accounts.add(a);
+        }
+        Database.insert(accounts, dml);
+
+        List<Opportunity> opps = new List<Opportunity>();
+        for (Integer i = 0; i < specs.size(); i++) {
+            opps.add(new Opportunity(
+                Name = 'HR GRANT OPP ' + i, AccountId = accounts[i].Id,
+                StageName = 'Negotiation', CloseDate = Date.newInstance(2027, 6, 1)));
+        }
+        insert opps;
+        for (Integer i = 0; i < specs.size(); i++) {
+            opps[i].Probability = probabilityFor(specs[i].desiredType);
+            if (specs[i].opportunityAmount != null) { opps[i].Amount = specs[i].opportunityAmount; }
+        }
+        update opps;
+
+        List<GiftCommitment> gcs = new List<GiftCommitment>();
+        for (Integer i = 0; i < specs.size(); i++) {
+            gcs.add(new GiftCommitment(
+                Name = 'HR GRANT GC ' + i, DonorId = accounts[i].Id,
+                OpportunityId = opps[i].Id, Status = 'Active'));
+        }
+        insert gcs;
+
+        List<Restriction__c> restrs = new List<Restriction__c>();
+        for (Integer i = 0; i < specs.size(); i++) {
+            restrs.add(new Restriction__c(
+                Gift_Commitment__c = gcs[i].Id,
+                Restriction_Country__c = country,
+                Business_Unit__c = businessUnit,
+                Sub_Unit__c = 'N/A', Cost_Type__c = 'N/A', Department_Name__c = 'N/A',
+                Cost_Category__c = 'N/A', Line_Item__c = 'N/A',
+                Incremental_Funds__c = 'No', Is_this_a_grant_to_a_sub_grantee__c = 'No'));
+        }
+        insert restrs;
+
+        Fund__c fund = new Fund__c(Name = FY);
+        insert fund;
+
+        List<Allocation__c> allocs = new List<Allocation__c>();
+        for (Integer i = 0; i < specs.size(); i++) {
+            allocs.add(new Allocation__c(
+                Restriction__c = restrs[i].Id, Fund__c = fund.Id,
+                Funds_Allocated__c = specs[i].funds, Budget_Line__c = budgetLineId));
+        }
+        insert allocs;
+        applyAllocationAutomation(new Map<Id, Allocation__c>(allocs).keySet());
         return allocs;
     }
 
@@ -272,6 +483,7 @@ public class HeadroomTestData {
                 Funds_Allocated__c = amountEach, Budget_Line__c = blId));
         }
         insert allocs;
+        applyAllocationAutomation(new Map<Id, Allocation__c>(allocs).keySet());
     }
 
     private static Integer donorCounter = 0;

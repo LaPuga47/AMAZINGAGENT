@@ -62,11 +62,13 @@ private class CompetingGrantsOpportunityTest {
         Restriction__c rRW = restr(gc.Id, 'Rwanda', 'Core Program - RW');
         insert new List<Restriction__c>{ rKE, rRW };
         Fund__c f = new Fund__c(Name = HeadroomTestData.FY); insert f;
-        // No direct Budget_Line__c — the linking flow matches each restriction's key to its line.
-        insert new List<Allocation__c>{
+        // No direct Budget_Line__c — the linking automation matches each restriction's key to its line.
+        List<Allocation__c> allocs = new List<Allocation__c>{
             new Allocation__c(Restriction__c = rKE.Id, Fund__c = f.Id, Funds_Allocated__c = 300000),
             new Allocation__c(Restriction__c = rRW.Id, Fund__c = f.Id, Funds_Allocated__c = 300000)
         };
+        insert allocs;
+        HeadroomTestData.applyAllocationAutomation(new Map<Id, Allocation__c>(allocs).keySet());
         String name = [SELECT Name FROM Opportunity WHERE Account.Name LIKE 'Multi Scope Donor%' LIMIT 1].Name;
 
         Test.startTest();
@@ -114,5 +116,85 @@ private class CompetingGrantsOpportunityTest {
         System.assert(res.summary.contains('Core Program · Kenya'), res.summary);
         System.assert(res.summary.contains('contribution here'), res.summary);
         System.assert(res.summary.contains('/lightning/r/Opportunity/'), 'record link present: ' + res.summary);
+    }
+
+    /* ---------------- action replies for the non-FOUND outcomes ---------------- */
+
+    private static AmaizeOpportunityCompetition.Result act(String name) {
+        AmaizeOpportunityCompetition.Request req = new AmaizeOpportunityCompetition.Request();
+        req.opportunityName = name;
+        return AmaizeOpportunityCompetition.analyze(new List<AmaizeOpportunityCompetition.Request>{ req })[0];
+    }
+
+    @isTest
+    static void actionReportsNotFound() {
+        Test.startTest();
+        AmaizeOpportunityCompetition.Result res = act('Nonexistent Grant Zzzq');
+        Test.stopTest();
+        System.assertEquals(false, res.found);
+        System.assert(res.summary.contains('I couldn\'t find a grant matching "Nonexistent Grant Zzzq"'), res.summary);
+        System.assertEquals('{"status":"NOT_FOUND"}', res.resultsJson);
+    }
+
+    @isTest
+    static void actionAsksForNameWhenBlank() {
+        Test.startTest();
+        AmaizeOpportunityCompetition.Result res = act('  ');
+        Test.stopTest();
+        System.assertEquals(false, res.found);
+        System.assert(res.summary.startsWith('Which grant should I analyze competition for?'), res.summary);
+        System.assertEquals('{"status":"NEEDS_INFO"}', res.resultsJson);
+    }
+
+    @isTest
+    static void actionAsksWhichGrantWhenAmbiguous() {
+        HeadroomTestData.makeOppAllocations('Pipeline', new List<Id>{ lineId('Core Program - KE') },
+            200000, 'Kenya', 'Core Program - KE', null, 'RM A');
+        HeadroomTestData.makeOppAllocations('Pipeline', new List<Id>{ lineId('Core Program - KE') },
+            300000, 'Kenya', 'Core Program - KE', null, 'RM B');
+        // Search with the words BOTH grant names share (org automation may rename Opportunities).
+        List<Opportunity> opps = [SELECT Name FROM Opportunity ORDER BY CreatedDate, Id];
+        System.assertEquals(2, opps.size());
+        Set<String> common = new Set<String>(AmaizeMatch.significantTokens(opps[0].Name));
+        common.retainAll(new Set<String>(AmaizeMatch.significantTokens(opps[1].Name)));
+        System.assert(!common.isEmpty(), 'fixture grants share searchable words: ' + opps);
+        String query = String.join(new List<String>(common), ' ');
+
+        Test.startTest();
+        AmaizeOpportunityCompetition.Result res = act(query);
+        Test.stopTest();
+        System.assertEquals(false, res.found, 'never picks one of several matches');
+        System.assert(res.summary.contains('I found more than one grant matching'), res.summary);
+        System.assert(res.summary.contains(opps[0].Name) && res.summary.contains(opps[1].Name), res.summary);
+        System.assertEquals('{"status":"AMBIGUOUS"}', res.resultsJson);
+    }
+
+    @isTest
+    static void actionReportsNoAllocationsWhenAllCancelled() {
+        Allocation__c a = HeadroomTestData.makeAllocation('Pipeline', 250000, null,
+            'Kenya', 'Core Program - KE', 'N/A', 'N/A', 'N/A', 'N/A');
+        update new Allocation__c(Id = a.Id, Allocation_Status__c = 'Cancelled');
+        Allocation__c withOpp = [SELECT Restriction__r.Gift_Commitment__r.Opportunity.Name
+                                 FROM Allocation__c WHERE Id = :a.Id];
+        String name = withOpp.Restriction__r.Gift_Commitment__r.Opportunity.Name;
+
+        Test.startTest();
+        AmaizeOpportunityCompetition.Result res = act(name);
+        Test.stopTest();
+        System.assertEquals(false, res.found, 'a grant with only cancelled funding competes for nothing');
+        System.assert(res.summary.contains('has no funding recorded against a Budget Line'), res.summary);
+        System.assert(res.summary.contains('/lightning/r/Opportunity/'), 'grant name is a record link: ' + res.summary);
+        System.assertEquals('{"status":"NO_ALLOCATIONS"}', res.resultsJson);
+    }
+
+    @isTest
+    static void actionSaysNoOtherCompetitorsForSoleGrant() {
+        HeadroomTestData.makeOppAllocations('Pipeline', new List<Id>{ lineId('Core Program - KE') },
+            500000, 'Kenya', 'Core Program - KE', 800000, 'RM A');
+        Test.startTest();
+        AmaizeOpportunityCompetition.Result res = act(focusOppName());
+        Test.stopTest();
+        System.assertEquals(true, res.found);
+        System.assert(res.summary.contains('No other opportunities are competing for this program.'), res.summary);
     }
 }

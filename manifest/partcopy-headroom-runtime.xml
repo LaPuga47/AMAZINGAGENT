@@ -28,7 +28,6 @@
         <members>AmaizePortfolioRisksTest</members>
         <members>AmaizeRankHeadroom</members>
         <members>AmaizeRankHeadroomTest</members>
-        <members>AmaizeTestData</members>
         <members>BudgetLineDimensionModeTest</members>
         <members>BudgetLineDimensions</members>
         <members>BudgetLineScopeResolver</members>
@@ -43,6 +42,7 @@
         <members>FundingContext</members>
         <members>FundingContextService</members>
         <members>FundingContextServiceTest</members>
+        <members>GrantContextTestData</members>
         <members>GuardianRegressionTest</members>
         <members>GuardianResolver</members>
         <members>GuardianResolverTest</members>

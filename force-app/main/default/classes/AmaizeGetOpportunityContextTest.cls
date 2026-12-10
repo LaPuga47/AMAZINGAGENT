@@ -9,7 +9,7 @@ private class AmaizeGetOpportunityContextTest {
 
     @TestSetup
     static void setup() {
-        AmaizeTestData.makeAll();
+        GrantContextTestData.makeGrants();
     }
 
     private static AmaizeGetOpportunityContext.Result run(String name) {

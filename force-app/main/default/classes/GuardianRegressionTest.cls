@@ -46,8 +46,10 @@ private class GuardianRegressionTest {
             Is_this_a_grant_to_a_sub_grantee__c = 'No');
         insert r;
         Fund__c f = new Fund__c(Name = HeadroomTestData.FY); insert f;
-        insert new Allocation__c(Restriction__c = r.Id, Fund__c = f.Id, Funds_Allocated__c = funds,
+        Allocation__c a = new Allocation__c(Restriction__c = r.Id, Fund__c = f.Id, Funds_Allocated__c = funds,
             Budget_Line__c = lineId());
+        insert a;
+        HeadroomTestData.applyAllocationAutomation(new Set<Id>{ a.Id });   // type from probability
         return opp;
     }
 
@@ -123,10 +125,12 @@ private class GuardianRegressionTest {
 
     @isTest
     static void financialResultUnchangedWhenGuardianInaccessible() {
-        HeadroomTestData.makeOppAllocations('Pipeline', new List<Id>{ lineId() }, 300000, 'Kenya', BU, 1000000, 'RM A');
-        HeadroomTestData.makeOppAllocations('Likely', new List<Id>{ lineId() }, 500000, 'Kenya', BU, null, 'RM B');
-        HeadroomTestData.makeAllocations(new List<HeadroomTestData.AllocSpec>{
-            new HeadroomTestData.AllocSpec('Secured', 400000)
+        // Three grants with three Relationship Managers, created in ONE bulk fixture call (the
+        // per-grant chains exceeded the SOQL limit once DLRS fired for each of them).
+        HeadroomTestData.makeGrantAllocations(new List<HeadroomTestData.GrantAllocSpec>{
+            new HeadroomTestData.GrantAllocSpec('Pipeline', 300000, 'RM A', 1000000),
+            new HeadroomTestData.GrantAllocSpec('Likely', 500000, 'RM B', null),
+            new HeadroomTestData.GrantAllocSpec('Secured', 400000, HeadroomTestData.DEFAULT_GUARDIAN, null)
         }, lineId(), 'Kenya', BU);
 
         Test.startTest();
