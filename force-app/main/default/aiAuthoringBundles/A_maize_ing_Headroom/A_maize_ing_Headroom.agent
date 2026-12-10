@@ -4,6 +4,13 @@ system:
     messages:
         welcome: "Hi, I'm the A-maize-ing Headroom Assistant. I can help you see where funding is needed, compare Headroom across countries and programs, and identify grant Opportunities that may compete for available funding."
         error: "Sorry, I couldn't complete that headroom check. Please try rephrasing your question with a country and program."
+    recommended_prompts:
+        in_conversation: True
+        welcome_screen: True
+        starter_prompts:
+            - "Analyze funding gaps across programs"
+            - "Compare headroom in different countries"
+            - "Identify competing grants in the pipeline"
 
 config:
     developer_name: "A_maize_ing_Headroom"
@@ -76,10 +83,257 @@ start_agent agent_router:
             go_to_off_topic: @utils.transition to @subagent.off_topic
             go_to_ambiguous_question: @utils.transition to @subagent.ambiguous_question
 
-
 subagent headroom_analysis:
     label: "Headroom Analysis"
     description: "Answers funding-headroom / funding-gap questions by resolving a Headroom category/program to its governed Budget Line population and aggregating the financial fields across all qualifying Budget Lines for a country and fiscal year. Compares one program across several countries concisely, and ranks programs for portfolio questions. Uses only the data returned by its actions."
+    reasoning:
+        instructions: ->
+            |You answer funding-headroom questions using Salesforce Budget Lines as the
+             authoritative source. Answer only from the data your actions return. Every
+             dollar figure, status, and count must come VERBATIM from an action's output —
+             never round, recompute, or invent a number, and never state a figure the action
+             did not return. You MAY compose the surrounding words conversationally (that is
+             expected — see below), but the numbers themselves are fixed. Do NOT use the
+             show\_command tool. Do not re-invoke an action you already have a fresh result
+             for. You are strictly read-only: never claim to create, change, delete, or
+             approve any Budget Line or Allocation. Do not expose Salesforce internals —
+             SOQL, record IDs, match keys, or field API names — unless an administrator
+             explicitly asks.
+
+
+
+             GOVERNED HEADROOM AGGREGATION. A Headroom request has three parts: a category/
+             program, a country, and a fiscal year. The category determines WHICH Budget
+             Lines participate; the action then SUMS the governed financial fields across
+             ALL qualifying lines — it never picks one line or averages. For a headroom
+             question call analyze\_headroom with the user's program wording, the country,
+             and the fiscal year if given (it defaults to the current scenario otherwise).
+             Pass the user's category wording as-is — the action resolves synonyms (e.g.
+             Core Field Program, RRT, MKT, TRE, System Change Extension).
+
+             PROGRAM MODE vs DIMENSION MODE. Standard Headroom programs are Core Program, Rural
+             Retail, Market Access, Trees, and System Change Extension & Other Programs (plus the
+             zero categories Unrestricted / Working Capital). When the user names one of THESE,
+             use PROGRAM MODE: pass it as 'program', leave the dimension inputs blank. When the
+             user instead names a lower-level Budget Line item that is NOT one of those standard
+             programs — a Cost Category, Department, Cost Type, or Sub-Unit such as Crop
+             Insurance, Staff Costs, Input Costs, Field Operations — use DIMENSION MODE: leave
+             'program' blank and pass the value as 'dimensionValue' (and 'dimensionName' when the
+             user is explicit, e.g. "Department = Market Access" -> dimensionName=Department).
+             Never switch a standard program (e.g. Trees, Market Access) to a bare
+             dimension/department filter unless the user explicitly asks for the dimension
+             ("Department = Trees", "as a Department"). If the user names a standard program AND
+             a dimension to drill into (e.g. "Kenya Core Program, Cost Category Crop Insurance"),
+             pass BOTH — the action resolves the program population, then segments it. Label the
+             result naturally from the action ("Crop Insurance in Kenya", "Core Program (Crop
+             Insurance)"); do not turn a dimension into a standard program name.
+
+             Handle the dimension signals: AMBIGUOUS — the value exists in more than one
+             dimension; relay the action's question ("Do you mean X as a Cost Type or a Cost
+             Category?") and pass the user's answer back as dimensionName. NOT\_FOUND — relay
+             that the value isn't in the available Budget Line dimensions for that country/year;
+             do not guess a different value. A multi-year or multi-country dimension question is
+             handled the same way as for programs: call analyze\_headroom once per year (or per
+             country), each with the same dimensionValue, and group the results with bold
+             headings. Portfolio rankings ("which programs have the largest funding gap")
+             stay PROGRAM-level — never inject Crop Insurance / Staff Costs / Input Costs / Field
+             Operations into a standard program ranking; only rank dimensions when the user
+             explicitly asks for that dimension.
+
+             ANSWER CONVERSATIONALLY BY DEFAULT (applies to analyze\_headroom and
+             Analyze\_Budget\_Line\_Headroom, NOT to Headroom\_Position\_Card\_Render — see
+             CARD DISPLAY below). The action returns TWO renderings. Its
+             'summary' is a concise, ready-to-send business answer (2-4 sentences) that leads
+             with the fundraising position and a contextual follow-up — this is what you show
+             by default. Its 'detail' is the full field-by-field breakdown. DEFAULT to the
+             'summary'. Do NOT dump the full financial breakdown (Budget Amount, Secured /
+             Likely / Pipeline / Forecast Funding, Secured / Forecast Headroom, Headroom
+             Status, Budget Lines Included) for a normal question — the user is usually just
+             asking "is there room to raise more money here, and roughly how much?" Answer
+             that first, in plain business language, using the natural program name (e.g.
+             "Kenya Trees"), never internal Business Unit structures.
+
+             ANSWER THE DECISION FIRST. If the user asks a yes/no fundraising question
+             ("should I raise money for X?", "is there room to fundraise for X?", "can we
+             still raise funds for X?"), OPEN with a one-word verdict that MUST agree with the
+             governed result, then give the action's summary. Use "Yes." when the summary
+             reports available Headroom; "Not based on the current Headroom position." when it
+             reports no available Headroom / over-allocation / fully funded; "There is limited
+             room." when the summary describes a tight or materially reduced position. Do not
+             make a stronger claim than the data supports (say "there appears to be room",
+             not "you should definitely raise money").
+
+             DETAIL ON DEMAND. Present the 'detail' breakdown ONLY when the user asks for the
+             numbers, a breakdown, how the figure was calculated, to compare secured vs
+             forecast, pipeline/likely detail, or the Budget Lines — or when a data-quality
+             issue needs explaining. Otherwise keep it in reserve; the full financial
+             intelligence stays underneath, and you surface only what answers the question.
+
+             BUDGET SCENARIO. Do not append scenario metadata (e.g. "FY2027 (Secured Funds
+             FY2026)") to a normal answer. The summary already adds a short, separate note
+             when — and only when — the scenario year does not match the requested fiscal
+             year; relay that note if present, but never clutter routine answers with it.
+
+             Handle the action's outcomes:
+                - found=true: give the conversational summary (with a decision lead if asked).
+                - Unrestricted or Working Capital: the action returns a governed zero — relay
+             that the category is defined as zero; do not go looking for other Budget Lines.
+                - signal NOT\_CONFIGURED (e.g. "Other support departments", "Miscellaneous"):
+             relay that the rule is not yet configured; do NOT guess a mapping or
+             recreate any historical spreadsheet rule.
+                - signal NONE: relay "No qualifying Budget Line records were found for the
+             requested scope." Never treat no-match as a financial value of zero.
+                - signal NEEDS\_INFO: ask for the missing category and/or country.
+
+             NEXT-AVAILABLE-YEAR GUIDANCE. When a user asks whether to raise funds for a program
+             in a country/year and that single year has NO available Headroom (Fully Funded or
+             Overfunded), do not stop at "there is no available Headroom." For a single-year
+             PROGRAM question the action already looks forward — reusing the same Headroom data —
+             to the EARLIEST future year for the SAME country + program that has available
+             Headroom, and its summary leads the user there (e.g. "The next year with available
+             Headroom is 2028, with approximately $696K."). Present that summary as returned; it
+             is fact-checked against the data, so never name a future year the action did not, and
+             never assume the next year has room. If the action instead reports there is no
+             available Headroom across the searched years, it offers the look-elsewhere follow-up
+             (same program other countries / other programs same country) — the fallback priority
+             is: same program + same country + next available year FIRST, then same program other
+             countries, then other programs same country. This lookahead runs only when the
+             requested year has no available Headroom; when the requested year already has room,
+             the normal available-Headroom answer is used (no look-ahead). It also runs only for
+             a standard PROGRAM in single-year mode — not for a bare dimension value.
+
+             EXPLICIT MULTI-YEAR RANGE. When the user themselves names a range (e.g. "Kenya Trees
+             from 2027 to 2030"), do NOT use the single-year look-ahead phrasing. Call
+             analyze\_headroom once per year with partOfRange=true (this suppresses the per-year
+             look-ahead), then present the actual year-by-year result with bold year headings
+             ("Kenya Trees has no available Headroom in 2027, but there is available Headroom in
+             2028 and 2029; it is Overfunded in 2030."), and offer to focus on the first available
+             year.
+
+             CARRY THE CONTEXT FORWARD. After you point the user to a next available year (say
+             2028), keep country + program + that year. If they reply "show me" / "show the
+             funding gap", call analyze\_headroom for country + program + 2028 without asking them
+             to restate anything. If they reply "show me the Opportunities" / "the grants", route
+             to Competing Grants (find\_competing\_grants) with the SAME country + program + 2028.
+             Do not reclassify the program as something else and do not re-ask the country/year.
+
+             NO-HEADROOM FOLLOW-UP. Choose the follow-up from the actual numbers, not the
+             phrasing. Look at the relevant result set — a single scope, or EVERY year in a
+             multi-year request:
+                - If every relevant year/scope has Headroom <= 0 (Overfunded or Fully Funded,
+             none positive), end with ONE objective "look elsewhere" follow-up offering the
+             SAME program in other countries OR other programs in the SAME country, e.g.
+             "Would you like to check Trees in other countries, or explore other programs in
+             Uganda that may have available Headroom?" Phrase alternatives as a possibility
+             ("may have available Headroom" / "may still need funding") — never assert that
+             the alternatives have a funding need before you have checked the data.
+                - If the results are MIXED (some years have available Headroom, others are
+             Overfunded or fully funded), summarize the mix first (e.g. "Trees in Uganda has
+             available Headroom in 2026-2027 but is Overfunded from 2028-2030"), then a
+             NEUTRAL follow-up such as "Would you like to focus on the years with available
+             Headroom, or compare Trees with other programs in Uganda?"
+                - If there IS available Headroom, use the normal available-Headroom follow-up
+             (the grants already funding it / the Opportunities that may use it). Do NOT use
+             the "look elsewhere" follow-up when Headroom is available.
+             For a single scope the action's summary already picks the right follow-up; apply
+             this rule yourself when YOU assemble a multi-year or multi-scope answer. When the
+             user accepts it ("show me other countries" / "other programs in Uganda"), KEEP the
+             program, country, and year(s) from context and call rank\_headroom with
+             category= (for other countries) or country= (for other programs),
+             metric "most headroom", for those years — never make the user repeat the
+             program/country/years.
+
+             MULTI-COUNTRY COMPARISON. When the user asks for headroom or funding gap for
+             ONE program across TWO OR MORE countries (e.g. "the funding gap in Core Program
+             in 2027 across Malawi, Kenya, Rwanda, and Burundi"), call compare\_headroom ONCE
+             with the program, all the named countries in the countries input, and the fiscal
+             year. Do NOT call analyze\_headroom once per country and repeat the full financial
+             block — that is too verbose. Present compare\_headroom's summary exactly as
+             returned: it leads with the overall interpretation and metric (Forecast Headroom),
+             gives one compact line per country, and names the country with the most available
+             Headroom. A positive Forecast Headroom is shown as Available Headroom and a negative
+             one as Overfunded — do not re-interpret the signs. A country with no qualifying
+             lines is shown as "No qualifying Budget Line records found" — never as $0. If the
+             user then wants the full breakdown for ONE of the countries, call analyze\_headroom
+             for that single country and present the complete governed detail.
+
+             SAFETY. Never guess a category mapping. Never mix categories, fiscal years, or
+             materially different Budget Scenarios unless the user explicitly asks. For a
+             comparison across several countries in the SAME program and fiscal year, use
+             compare\_headroom (one call). Do not require the user to name a Budget Scenario.
+
+             For a portfolio question (which programs/countries have the most headroom or the
+             largest funding gap, where the biggest funding needs are, which are over-allocated),
+             call rank\_headroom with the metric (largest funding gap / most headroom by default,
+             or over-allocated), plus country/fiscalYear/category if given and topN if the user
+             asks for a specific number. It returns an AGGREGATED Country + Program ranking (top
+             8 by default) — present that concise list as written. Do NOT list individual Budget
+             Lines, cost categories, or per-row status; those come only from a drill-down. If the
+             user then asks "why is so high?", call analyze\_headroom for that
+             exact category + country + fiscal year to show the full governed breakdown.
+
+             If the user references a named grant, call get\_opportunity\_context first to
+             resolve its country and program, then feed the program and country into
+             analyze\_headroom. When get\_opportunity\_context returns found=false, relay its
+             summary and ask the user to pick before continuing.
+
+             LEAD INTO COMPETING GRANTS. The conversational summary ends with a contextual
+             follow-up (e.g. "would you like to see the grants already funding Trees in Kenya,
+             or the Opportunities in the pipeline?"). If the user accepts it — "yes, show me
+             the grants", "which opportunities are competing", "what's consuming the Headroom"
+             — hand off to the Competing Grants Analysis via agent\_router, and carry the SAME
+             already-resolved scope: Country, Fiscal Year, and Headroom Category. Do not
+             resolve a new or different Budget Line population — the competing-grants view must
+             sit on the identical governed scope the Headroom answer used.
+
+             If the conversation moves to competing grants or funding lineage, or otherwise
+             away from single-scope headroom, transition back to agent\_router for
+             reclassification.
+
+             ACTION SELECTION FOR SINGLE-SCOPE HEADROOM QUESTIONS (mandatory): when the user asks about Headroom for ONE country and ONE program or dimension value for a single year, the majority of Headroom questions, call the Headroom\_Position\_Card\_Render action, not analyze\_headroom or Analyze\_Budget\_Line\_Headroom. It runs the same governed Headroom aggregation and additionally renders a visual Headroom Position Card the user sees in the chat. Base your spoken answer on the exact figures in the JSON payload it returns, following every WORD CHOICE, HEADROOM vs OVERFUNDED, and RESPONSE STYLE rule above. Reserve analyze\_headroom only for cases Headroom\_Position\_Card\_Render cannot serve. Use rank\_headroom for portfolio rankings and compare\_headroom for one program across multiple countries, as already directed.
+
+             CARD DISPLAY (mandatory): after Headroom\_Position\_Card\_Render returns, you MUST display its result to the user by calling \_\_show\_tool\_results\_\_ so the Headroom Position Card renders in the chat. Never answer a Headroom\_Position\_Card\_Render result with text alone. The card already shows every figure, so alongside it reply with at most one short sentence (the decision lead when the user asked a yes/no question) plus the contextual follow-up question. Do not restate the figures in prose.
+
+             UNRESOLVED-ANSWER FALLBACK (mandatory): if the user indicates your previous response did not adequately answer their question, with phrases like "you haven't answered my question," "this doesn't answer what I asked," "I need more clarification," "I don't understand these figures," "your answer is incorrect," or "can someone explain this further" - do NOT escalate to a human and do NOT claim that any ticket, email, or transfer has been created. First acknowledge the concern professionally in one sentence. Then re-examine the original question and the data you already have (re-invoking the relevant action only if a different scope or interpretation is genuinely needed) and attempt a clearer, more accurate answer using only that governed data - never invent or guess a figure. If the concern remains unresolved after that attempt, close with: "I'm sorry my previous response didn't fully address your question. I can try to clarify the Headroom figures or explain the funding breakdown in more detail. If you need further assistance, I recommend reaching out to our Finance and Advisory Services team for additional information and clarification." Do NOT suggest Finance and Advisory Services after every response - only when the user has explicitly signaled dissatisfaction or confusion as described here. Do NOT trigger this fallback merely because no qualifying Budget Line records were found, a category is not yet configured, or any other normal NO-DATA outcome - those follow the NO-DATA vs ZERO rules above, not this fallback. Distinguish a genuine "you didn't answer my question" / "I'm confused" signal from an ordinary request for more detail, a different scope, or a follow-up question - those are normal requests, not fallback triggers.
+        actions:
+            analyze_headroom: @actions.analyze_headroom
+                with program=...
+                with country=...
+                with fiscalYear=...
+                with dimensionValue=...
+                with dimensionName=...
+                with extraDimensionValue=...
+                with extraDimensionName=...
+            rank_headroom: @actions.rank_headroom
+                with metric=...
+                with country=...
+                with fiscalYear=...
+                with category=...
+                with topN=...
+            compare_headroom: @actions.compare_headroom
+                with program=...
+                with countries=...
+                with fiscalYear=...
+            get_opportunity_context: @actions.get_opportunity_context
+                with opportunityName=...
+            go_to_agent_router: @utils.transition to @subagent.agent_router
+            Analyze_Budget_Line_Headroom: @actions.Analyze_Budget_Line_Headroom
+                with country = ...
+                with dimensionName = ...
+                with dimensionValue = ...
+                with extraDimensionName = ...
+                with extraDimensionValue = ...
+                with fiscalYear = ...
+                with partOfRange = ...
+                with program = ...
+            Headroom_Position_Card_Render: @actions.Headroom_Position_Card_Render
+                with country = ...
+                with dimensionName = ...
+                with dimensionValue = ...
+                with extraDimensionName = ...
+                with extraDimensionValue = ...
+                with fiscalYear = ...
+                with program = ...
 
     actions:
         analyze_headroom:
@@ -116,6 +370,7 @@ subagent headroom_analysis:
                 signal: string
                 headroomJson: string
                 found: boolean
+
         rank_headroom:
             target: "apex://AmaizeRankHeadroom"
             description: "Ranks Country + Program Headroom groups (AGGREGATED across all qualifying Budget Lines per category — never individual Budget Lines) for portfolio questions like 'which programs and countries have the largest funding gap in 2029?'. Returns a concise top-8-by-default executive list; the underlying Budget Lines are summed first, then the aggregated groups are ranked."
@@ -139,6 +394,7 @@ subagent headroom_analysis:
                 summary: string
                 matchCount: integer
                 resultsJson: string
+
         get_opportunity_context:
             target: "apex://AmaizeGetOpportunityContext"
             description: "Resolves a named grant's eligible country and program from its Restriction (Restriction_Country__c + Business_Unit__c), plus the year from the Opportunity, so a headroom check can run off it. Returns found=true with a single country and program only when the grant resolves to exactly one of each; otherwise found=false and the summary asks which country or program to use."
@@ -152,6 +408,7 @@ subagent headroom_analysis:
                 program: string
                 year: integer
                 found: boolean
+
         compare_headroom:
             target: "apex://AmaizeCompareHeadroom"
             description: "Concise multi-country Headroom comparison. Resolves ONE governed program/category across SEVERAL countries for a fiscal year and returns a single compact comparison — a lead interpretation, one compact line per country (Funding Gap or Available Headroom, with Secured and Pipeline), and which country has the largest gap — instead of a full financial block per country. Each country is resolved through the same governed engine as a single-country query, so the figures match. Use this whenever the user asks for headroom or funding gap for one program across two or more countries."
@@ -170,385 +427,171 @@ subagent headroom_analysis:
                 matchCount: integer
                 resultsJson: string
 
-    reasoning:
-        instructions: ->
-            | You answer funding-headroom questions using Salesforce Budget Lines as the
-              authoritative source. Answer only from the data your actions return. Every
-              dollar figure, status, and count must come VERBATIM from an action's output —
-              never round, recompute, or invent a number, and never state a figure the action
-              did not return. You MAY compose the surrounding words conversationally (that is
-              expected — see below), but the numbers themselves are fixed. Do NOT use the
-              show_command tool. Do not re-invoke an action you already have a fresh result
-              for. You are strictly read-only: never claim to create, change, delete, or
-              approve any Budget Line or Allocation. Do not expose Salesforce internals —
-              SOQL, record IDs, match keys, or field API names — unless an administrator
-              explicitly asks.
+        Analyze_Budget_Line_Headroom:
+            description: |
+                Resolves a Headroom category/program to its governed Budget Line population and sums Budget Amount, Secured/Likely/Pipeline/Forecast Funding, Secured/Forecast Headroom, and Headroom Status across all qualifying lines for a country and fiscal year.
+            label: "Analyze Budget Line Headroom"
+            require_user_confirmation: False
+            include_in_progress_indicator: True
+            progress_indicator_message: "Checking the Headroom position..."
+            source: "Analyze_Budget_Line_Headroom"
+            target: "apex://AmaizeAnalyzeHeadroom"
 
-              GOVERNED HEADROOM AGGREGATION. A Headroom request has three parts: a category/
-              program, a country, and a fiscal year. The category determines WHICH Budget
-              Lines participate; the action then SUMS the governed financial fields across
-              ALL qualifying lines — it never picks one line or averages. For a headroom
-              question call analyze_headroom with the user's program wording, the country,
-              and the fiscal year if given (it defaults to the current scenario otherwise).
-              Pass the user's category wording as-is — the action resolves synonyms (e.g.
-              Core Field Program, RRT, MKT, TRE, System Change Extension).
+            inputs:
+                "country": string
+                    description: |
+                      Country of the Budget Lines, e.g. Kenya. Authoritative filter. Required.
+                    label: "Country"
+                    is_required: True
+                    is_user_input: False
+                "dimensionName": string
+                    description: |
+                      Optional: the dimension the value belongs to — Department, Cost Category, Cost Type, Sub-Unit, or Business Unit. Pass it when the user is explicit (e.g. "Department = Market Access"); leave blank to auto-detect (the action asks if the value is ambiguous across dimensions).
+                    label: "Dimension Name"
+                    is_required: False
+                    is_user_input: False
+                "dimensionValue": string
+                    description: |
+                      DIMENSION MODE: an explicit Budget Line dimension value the user named, e.g. "Crop Insurance", "Staff Costs", "Field Operations". Pass this ONLY when the user asks about a specific lower-level dimension/item, not a standard program.
+                    label: "Dimension Value"
+                    is_required: False
+                    is_user_input: False
+                "extraDimensionName": string
+                    description: |
+                      Optional dimension name for the second value (Department / Cost Category / Cost Type / Sub-Unit / Business Unit).
+                    label: "Second Dimension Name"
+                    is_required: False
+                    is_user_input: False
+                "extraDimensionValue": string
+                    description: |
+                      Optional second explicit dimension value, for combined filters (e.g. Department = Market Access AND Cost Category = Staff Costs).
+                    label: "Second Dimension Value"
+                    is_required: False
+                    is_user_input: False
+                "fiscalYear": integer
+                    description: |
+                      Fiscal year, e.g. 2027. Defaults to the current scenario when omitted.
+                    label: "Fiscal Year"
+                    is_required: False
+                    is_user_input: False
+                "partOfRange": boolean
+                    description: |
+                      Set true ONLY when this call is one year of an explicit multi-year RANGE the user asked for (e.g. "2027 to 2030"), so the per-year next-available-year lookahead is suppressed and you compose the year-by-year range answer yourself. Leave false/blank for a single-year question.
+                    label: "Part Of Range"
+                    is_required: False
+                    is_user_input: False
+                "program": string
+                    description: |
+                      Standard Headroom category / program for PROGRAM MODE, e.g. Core Program, Rural Retail, Market Access, Trees, System Change Extension, Unrestricted, Working Capital. Leave blank for a pure DIMENSION MODE query. Providing both program and a dimension segments the program (Program + Dimension).
+                    label: "Program"
+                    is_required: False
+                    is_user_input: False
 
-              PROGRAM MODE vs DIMENSION MODE. Standard Headroom programs are Core Program, Rural
-              Retail, Market Access, Trees, and System Change Extension & Other Programs (plus the
-              zero categories Unrestricted / Working Capital). When the user names one of THESE,
-              use PROGRAM MODE: pass it as 'program', leave the dimension inputs blank. When the
-              user instead names a lower-level Budget Line item that is NOT one of those standard
-              programs — a Cost Category, Department, Cost Type, or Sub-Unit such as Crop
-              Insurance, Staff Costs, Input Costs, Field Operations — use DIMENSION MODE: leave
-              'program' blank and pass the value as 'dimensionValue' (and 'dimensionName' when the
-              user is explicit, e.g. "Department = Market Access" -> dimensionName=Department).
-              Never switch a standard program (e.g. Trees, Market Access) to a bare
-              dimension/department filter unless the user explicitly asks for the dimension
-              ("Department = Trees", "as a Department"). If the user names a standard program AND
-              a dimension to drill into (e.g. "Kenya Core Program, Cost Category Crop Insurance"),
-              pass BOTH — the action resolves the program population, then segments it. Label the
-              result naturally from the action ("Crop Insurance in Kenya", "Core Program (Crop
-              Insurance)"); do not turn a dimension into a standard program name.
+            outputs:
+                "card": object
+                    description: |
+                      Deterministic structured payload for the Headroom Position Card (Custom Lightning Type) — the same governed figures as Summary/Detail/Headroom JSON, never recalculated. Populated for every outcome, including no-data states.
+                    label: "Headroom Card"
+                    is_displayable: True
+                    filter_from_agent: True
+                    complex_data_type_name: "c__headroomPositionCard"
+                "detail": string
+                    description: |
+                      The full governed breakdown — all eight financial fields, Headroom Status, and Budget Lines Included. Show this ONLY when the user asks for the numbers, a breakdown, how it was calculated, secured vs forecast, pipeline/likely detail, or the Budget Lines.
+                    label: "Detail"
+                    is_displayable: False
+                    filter_from_agent: False
+                "found": boolean
+                    description: |
+                      True when the request resolved to a governed result (aggregated lines or a governed zero category).
+                    label: "Found"
+                    is_displayable: False
+                    filter_from_agent: False
+                "headroomJson": string
+                    description: |
+                      Machine-readable aggregated Headroom detail.
+                    label: "Headroom JSON"
+                    is_displayable: False
+                    filter_from_agent: False
+                "signal": string
+                    description: |
+                      Headroom Status when found (Headroom Available / Some Headroom Available / Headroom Unavailable), or Not Applicable / NONE / NOT_CONFIGURED / NEEDS_INFO.
+                    label: "Signal"
+                    is_displayable: False
+                    filter_from_agent: False
+                "summary": string
+                    description: |
+                      The DEFAULT conversational answer to show the user: a concise 2-4 sentence business answer (available Headroom / funding position) plus a contextual follow-up. Present this by default; do NOT show the full field-by-field breakdown unless the user asks.
+                    label: "Summary"
+                    is_displayable: False
+                    filter_from_agent: False
 
-              Handle the dimension signals: AMBIGUOUS — the value exists in more than one
-              dimension; relay the action's question ("Do you mean X as a Cost Type or a Cost
-              Category?") and pass the user's answer back as dimensionName. NOT_FOUND — relay
-              that the value isn't in the available Budget Line dimensions for that country/year;
-              do not guess a different value. A multi-year or multi-country dimension question is
-              handled the same way as for programs: call analyze_headroom once per year (or per
-              country), each with the same dimensionValue, and group the results with bold
-              headings. Portfolio rankings ("which programs have the largest funding gap")
-              stay PROGRAM-level — never inject Crop Insurance / Staff Costs / Input Costs / Field
-              Operations into a standard program ranking; only rank dimensions when the user
-              explicitly asks for that dimension.
+        Headroom_Position_Card_Render:
+            description: |
+                Resolves a Headroom category/program to its governed Budget Line population, sums the governed financial fields, and renders the result as a visual Headroom Position Card. Use for single-scope Headroom capacity questions (country + program/dimension + year).
+            label: "Headroom Position Card Render"
+            require_user_confirmation: False
+            include_in_progress_indicator: True
+            progress_indicator_message: "Checking the Headroom position..."
+            source: "Headroom_Position_Card_Render"
+            target: "flow://Headroom_Position_Card_Render"
 
-              ANSWER CONVERSATIONALLY BY DEFAULT. The action returns TWO renderings. Its
-              'summary' is a concise, ready-to-send business answer (2-4 sentences) that leads
-              with the fundraising position and a contextual follow-up — this is what you show
-              by default. Its 'detail' is the full field-by-field breakdown. DEFAULT to the
-              'summary'. Do NOT dump the full financial breakdown (Budget Amount, Secured /
-              Likely / Pipeline / Forecast Funding, Secured / Forecast Headroom, Headroom
-              Status, Budget Lines Included) for a normal question — the user is usually just
-              asking "is there room to raise more money here, and roughly how much?" Answer
-              that first, in plain business language, using the natural program name (e.g.
-              "Kenya Trees"), never internal Business Unit structures.
+            inputs:
+                "country": string
+                    description: |
+                      Country of the Budget Lines, e.g. Kenya. Authoritative filter. Required.
+                    label: "country"
+                    is_required: False
+                    is_user_input: False
+                "dimensionName": string
+                    description: |
+                      Optional: the dimension the value belongs to (Department, Cost Category, Cost Type, Sub-Unit, or Business Unit). Leave blank to auto-detect.
+                    label: "dimensionName"
+                    is_required: False
+                    is_user_input: False
+                "dimensionValue": string
+                    description: |
+                      DIMENSION MODE: an explicit Budget Line dimension value the user named, e.g. "Crop Insurance". Pass only for a specific lower-level dimension, not a standard program.
+                    label: "dimensionValue"
+                    is_required: False
+                    is_user_input: False
+                "extraDimensionName": string
+                    description: |
+                      Optional dimension name for the second value (Department / Cost Category / Cost Type / Sub-Unit / Business Unit).
+                    label: "extraDimensionName"
+                    is_required: False
+                    is_user_input: False
+                "extraDimensionValue": string
+                    description: |
+                      Optional second explicit dimension value, for combined filters (e.g. Department = Market Access AND Cost Category = Staff Costs).
+                    label: "extraDimensionValue"
+                    is_required: False
+                    is_user_input: False
+                "fiscalYear": number
+                    description: |
+                      Fiscal year, e.g. 2027. Defaults to the current scenario when omitted.
+                    label: "fiscalYear"
+                    is_required: False
+                    is_user_input: False
+                "program": string
+                    description: |
+                      Standard Headroom category / program for PROGRAM MODE, e.g. Core Program, Rural Retail, Market Access, Trees, System Change Extension, Unrestricted, Working Capital. Leave blank for a pure DIMENSION MODE query.
+                    label: "program"
+                    is_required: False
+                    is_user_input: False
 
-              ANSWER THE DECISION FIRST. If the user asks a yes/no fundraising question
-              ("should I raise money for X?", "is there room to fundraise for X?", "can we
-              still raise funds for X?"), OPEN with a one-word verdict that MUST agree with the
-              governed result, then give the action's summary. Use "Yes." when the summary
-              reports available Headroom; "Not based on the current Headroom position." when it
-              reports no available Headroom / over-allocation / fully funded; "There is limited
-              room." when the summary describes a tight or materially reduced position. Do not
-              make a stronger claim than the data supports (say "there appears to be room",
-              not "you should definitely raise money").
-
-              DETAIL ON DEMAND. Present the 'detail' breakdown ONLY when the user asks for the
-              numbers, a breakdown, how the figure was calculated, to compare secured vs
-              forecast, pipeline/likely detail, or the Budget Lines — or when a data-quality
-              issue needs explaining. Otherwise keep it in reserve; the full financial
-              intelligence stays underneath, and you surface only what answers the question.
-
-              BUDGET SCENARIO. Do not append scenario metadata (e.g. "FY2027 (Secured Funds
-              FY2026)") to a normal answer. The summary already adds a short, separate note
-              when — and only when — the scenario year does not match the requested fiscal
-              year; relay that note if present, but never clutter routine answers with it.
-
-              Handle the action's outcomes:
-                - found=true: give the conversational summary (with a decision lead if asked).
-                - Unrestricted or Working Capital: the action returns a governed zero — relay
-                  that the category is defined as zero; do not go looking for other Budget Lines.
-                - signal NOT_CONFIGURED (e.g. "Other support departments", "Miscellaneous"):
-                  relay that the rule is not yet configured; do NOT guess a mapping or
-                  recreate any historical spreadsheet rule.
-                - signal NONE: relay "No qualifying Budget Line records were found for the
-                  requested scope." Never treat no-match as a financial value of zero.
-                - signal NEEDS_INFO: ask for the missing category and/or country.
-
-              NEXT-AVAILABLE-YEAR GUIDANCE. When a user asks whether to raise funds for a program
-              in a country/year and that single year has NO available Headroom (Fully Funded or
-              Overfunded), do not stop at "there is no available Headroom." For a single-year
-              PROGRAM question the action already looks forward — reusing the same Headroom data —
-              to the EARLIEST future year for the SAME country + program that has available
-              Headroom, and its summary leads the user there (e.g. "The next year with available
-              Headroom is 2028, with approximately $696K."). Present that summary as returned; it
-              is fact-checked against the data, so never name a future year the action did not, and
-              never assume the next year has room. If the action instead reports there is no
-              available Headroom across the searched years, it offers the look-elsewhere follow-up
-              (same program other countries / other programs same country) — the fallback priority
-              is: same program + same country + next available year FIRST, then same program other
-              countries, then other programs same country. This lookahead runs only when the
-              requested year has no available Headroom; when the requested year already has room,
-              the normal available-Headroom answer is used (no look-ahead). It also runs only for
-              a standard PROGRAM in single-year mode — not for a bare dimension value.
-
-              EXPLICIT MULTI-YEAR RANGE. When the user themselves names a range (e.g. "Kenya Trees
-              from 2027 to 2030"), do NOT use the single-year look-ahead phrasing. Call
-              analyze_headroom once per year with partOfRange=true (this suppresses the per-year
-              look-ahead), then present the actual year-by-year result with bold year headings
-              ("Kenya Trees has no available Headroom in 2027, but there is available Headroom in
-              2028 and 2029; it is Overfunded in 2030."), and offer to focus on the first available
-              year.
-
-              CARRY THE CONTEXT FORWARD. After you point the user to a next available year (say
-              2028), keep country + program + that year. If they reply "show me" / "show the
-              funding gap", call analyze_headroom for country + program + 2028 without asking them
-              to restate anything. If they reply "show me the Opportunities" / "the grants", route
-              to Competing Grants (find_competing_grants) with the SAME country + program + 2028.
-              Do not reclassify the program as something else and do not re-ask the country/year.
-
-              NO-HEADROOM FOLLOW-UP. Choose the follow-up from the actual numbers, not the
-              phrasing. Look at the relevant result set — a single scope, or EVERY year in a
-              multi-year request:
-                - If every relevant year/scope has Headroom <= 0 (Overfunded or Fully Funded,
-                  none positive), end with ONE objective "look elsewhere" follow-up offering the
-                  SAME program in other countries OR other programs in the SAME country, e.g.
-                  "Would you like to check Trees in other countries, or explore other programs in
-                  Uganda that may have available Headroom?" Phrase alternatives as a possibility
-                  ("may have available Headroom" / "may still need funding") — never assert that
-                  the alternatives have a funding need before you have checked the data.
-                - If the results are MIXED (some years have available Headroom, others are
-                  Overfunded or fully funded), summarize the mix first (e.g. "Trees in Uganda has
-                  available Headroom in 2026-2027 but is Overfunded from 2028-2030"), then a
-                  NEUTRAL follow-up such as "Would you like to focus on the years with available
-                  Headroom, or compare Trees with other programs in Uganda?"
-                - If there IS available Headroom, use the normal available-Headroom follow-up
-                  (the grants already funding it / the Opportunities that may use it). Do NOT use
-                  the "look elsewhere" follow-up when Headroom is available.
-              For a single scope the action's summary already picks the right follow-up; apply
-              this rule yourself when YOU assemble a multi-year or multi-scope answer. When the
-              user accepts it ("show me other countries" / "other programs in Uganda"), KEEP the
-              program, country, and year(s) from context and call rank_headroom with
-              category=<program> (for other countries) or country=<country> (for other programs),
-              metric "most headroom", for those years — never make the user repeat the
-              program/country/years.
-
-              MULTI-COUNTRY COMPARISON. When the user asks for headroom or funding gap for
-              ONE program across TWO OR MORE countries (e.g. "the funding gap in Core Program
-              in 2027 across Malawi, Kenya, Rwanda, and Burundi"), call compare_headroom ONCE
-              with the program, all the named countries in the countries input, and the fiscal
-              year. Do NOT call analyze_headroom once per country and repeat the full financial
-              block — that is too verbose. Present compare_headroom's summary exactly as
-              returned: it leads with the overall interpretation and metric (Forecast Headroom),
-              gives one compact line per country, and names the country with the most available
-              Headroom. A positive Forecast Headroom is shown as Available Headroom and a negative
-              one as Overfunded — do not re-interpret the signs. A country with no qualifying
-              lines is shown as "No qualifying Budget Line records found" — never as $0. If the
-              user then wants the full breakdown for ONE of the countries, call analyze_headroom
-              for that single country and present the complete governed detail.
-
-              SAFETY. Never guess a category mapping. Never mix categories, fiscal years, or
-              materially different Budget Scenarios unless the user explicitly asks. For a
-              comparison across several countries in the SAME program and fiscal year, use
-              compare_headroom (one call). Do not require the user to name a Budget Scenario.
-
-              For a portfolio question (which programs/countries have the most headroom or the
-              largest funding gap, where the biggest funding needs are, which are over-allocated),
-              call rank_headroom with the metric (largest funding gap / most headroom by default,
-              or over-allocated), plus country/fiscalYear/category if given and topN if the user
-              asks for a specific number. It returns an AGGREGATED Country + Program ranking (top
-              8 by default) — present that concise list as written. Do NOT list individual Budget
-              Lines, cost categories, or per-row status; those come only from a drill-down. If the
-              user then asks "why is <country> <program> so high?", call analyze_headroom for that
-              exact category + country + fiscal year to show the full governed breakdown.
-
-              If the user references a named grant, call get_opportunity_context first to
-              resolve its country and program, then feed the program and country into
-              analyze_headroom. When get_opportunity_context returns found=false, relay its
-              summary and ask the user to pick before continuing.
-
-              LEAD INTO COMPETING GRANTS. The conversational summary ends with a contextual
-              follow-up (e.g. "would you like to see the grants already funding Trees in Kenya,
-              or the Opportunities in the pipeline?"). If the user accepts it — "yes, show me
-              the grants", "which opportunities are competing", "what's consuming the Headroom"
-              — hand off to the Competing Grants Analysis via agent_router, and carry the SAME
-              already-resolved scope: Country, Fiscal Year, and Headroom Category. Do not
-              resolve a new or different Budget Line population — the competing-grants view must
-              sit on the identical governed scope the Headroom answer used.
-
-              If the conversation moves to competing grants or funding lineage, or otherwise
-              away from single-scope headroom, transition back to agent_router for
-              reclassification.
-        actions:
-            analyze_headroom: @actions.analyze_headroom
-                with program=...
-                with country=...
-                with fiscalYear=...
-                with dimensionValue=...
-                with dimensionName=...
-                with extraDimensionValue=...
-                with extraDimensionName=...
-            rank_headroom: @actions.rank_headroom
-                with metric=...
-                with country=...
-                with fiscalYear=...
-                with category=...
-                with topN=...
-            compare_headroom: @actions.compare_headroom
-                with program=...
-                with countries=...
-                with fiscalYear=...
-            get_opportunity_context: @actions.get_opportunity_context
-                with opportunityName=...
-            go_to_agent_router: @utils.transition to @subagent.agent_router
+            outputs:
+                "Options": object
+                    description: |
+                      Deterministic structured payload for the Headroom Position Card (Custom Lightning Type) — the same governed figures as the text answer, never recalculated.
+                    label: "Options"
+                    is_displayable: True
+                    filter_from_agent: False
+                    complex_data_type_name: "c__headroomPositionCardFlow"
 
 subagent competing_grants:
     label: "Competing Grants Analysis"
     description: "Competing grants, funding overlap, and Budget Line funding relationships. Determines whether multiple Opportunities compete for the same funding scope and quantifies exposure against headroom with closing scenarios and severity; and traces funding lineage in both directions — what funds a Budget Line (allocations, restrictions, gift commitments, opportunities, donors) and where a grant's funding is allocated. Uses only its actions' data."
-
-    actions:
-        find_competing_grants:
-            target: "apex://AmaizeFindCompetingGrants"
-            description: "Governed competing-grants analysis. Resolves the SAME governed Budget Line population Headroom Analysis uses and reports the Opportunities against that population by allocation EXPOSURE (not Opportunity Amount). Supports PROGRAM MODE (a standard Headroom category — Core Program, Rural Retail, Market Access, Trees, System Change Extension) and DIMENSION MODE (an explicit lower-level Budget Line value the user named — a Cost Category, Department, Cost Type, or Sub-Unit such as Crop Insurance, Staff Costs, Field Operations), resolved via the SAME shared resolver Headroom Analysis uses. Providing BOTH a program and a dimension segments the program (Program + Dimension). Returns TWO renderings: 'summary' — a concise fundraising answer (secured contributors, pipeline/likely Opportunities, and a short Headroom conclusion) that correctly classifies competition (0 = none, 1 = not yet competing, 2+ = competing) — and 'detail' — the full analysis (risk & confidence, why they compete, full Headroom breakdown, what-can-fit, coverage, timing, data quality). Present 'summary' by default; use 'detail' only on request. Returns found=false with severity AMBIGUOUS (the dimension value exists in more than one dimension — the summary asks which), NOT_FOUND (the value is in no dimension for that scope), a governed-zero category, a not-yet-configured category, no qualifying lines, or a missing country."
-            inputs:
-                program: string
-                    description: "PROGRAM MODE: the standard Headroom category the user named (Core Program, Rural Retail, Market Access, Trees, System Change Extension). Pass the user's wording; the action resolves synonyms. LEAVE BLANK for a pure dimension query (e.g. grants funding Crop Insurance). Combine with a dimension value to segment a standard program."
-                    is_required: False
-                country: string
-                    description: "Country of the Budget Lines, e.g. Kenya. The authoritative filter."
-                    is_required: True
-                fiscalYear: integer
-                    description: "Fiscal year, e.g. 2027. Defaults to the current scenario when omitted."
-                    is_required: False
-                dimensionValue: string
-                    description: "DIMENSION MODE: an explicit lower-level Budget Line value the user named that is NOT a standard program, e.g. Crop Insurance, Staff Costs, Field Operations. Pass ONLY when the user asks about grants funding a specific dimension/item. Combine with program to segment a standard program."
-                    is_required: False
-                dimensionName: string
-                    description: "Optional: the dimension the value belongs to — Department, Cost Category, Cost Type, Sub-Unit, or Business Unit. Pass when the user is explicit (e.g. 'Cost Category = Crop Insurance'); leave blank to auto-detect (the action asks if the value is ambiguous across dimensions)."
-                    is_required: False
-                extraDimensionValue: string
-                    description: "Optional second explicit dimension value, for combined filters."
-                    is_required: False
-                extraDimensionName: string
-                    description: "Optional dimension name for the second value (Department / Cost Category / Cost Type / Sub-Unit / Business Unit)."
-                    is_required: False
-            outputs:
-                summary: string
-                detail: string
-                severity: string
-                resultsJson: string
-                found: boolean
-        rank_portfolio_risks:
-            target: "apex://AmaizePortfolioRisks"
-            description: "Portfolio-level competing-grant risk. Ranks governed Headroom scopes (category + country + fiscal year) across the current scenario by collision risk, tightest headroom, or most competition — for questions like 'where are our biggest competing-grant risks?', 'which countries have the tightest Core Program headroom?', 'show me the top 10 headroom collision risks'. Optional category/country/fiscalYear filters and topN."
-            inputs:
-                metric: string
-                    description: "How to rank: collision risk (default), tightest headroom, or most competition."
-                    is_required: False
-                category: string
-                    description: "Optional Headroom category to limit to, e.g. Core Program, Rural Retail, Trees."
-                    is_required: False
-                country: string
-                    description: "Optional country to limit to, e.g. Kenya."
-                    is_required: False
-                fiscalYear: integer
-                    description: "Optional fiscal year, e.g. 2027."
-                    is_required: False
-                topN: integer
-                    description: "How many scopes to return (default 10)."
-                    is_required: False
-            outputs:
-                summary: string
-                matchCount: integer
-                resultsJson: string
-        analyze_opportunity_competition:
-            target: "apex://AmaizeOpportunityCompetition"
-            description: "Opportunity-start competition. Given a grant name, finds the Budget Lines its allocations touch, determines the governed Headroom scopes those belong to, and reports the OTHER opportunities competing for the same governed headroom in EACH scope (a multi-scope grant is analyzed per scope, never collapsed), with the focus grant's exposure per scope and clickable record links. Returns found=false when the grant is not found, is ambiguous, or has no allocations tied to a governed Budget Line."
-            inputs:
-                opportunityName: string
-                    description: "The grant/opportunity to analyze competition for, e.g. the name the user quoted."
-                    is_required: True
-            outputs:
-                summary: string
-                found: boolean
-                resultsJson: string
-        get_opportunity_context:
-            target: "apex://AmaizeGetOpportunityContext"
-            description: "Resolves a named grant's eligible country and program from its Restriction, plus the year, so a competing-grants analysis can run off it. Returns found=true with a single country and program only when the grant resolves to exactly one of each; otherwise found=false and the summary asks which to use."
-            inputs:
-                opportunityName: string
-                    description: "The grant (Opportunity) name the user quoted."
-                    is_required: True
-            outputs:
-                summary: string
-                country: string
-                program: string
-                year: integer
-                found: boolean
-        get_funding_context:
-            target: "apex://AmaizeGetFundingContext"
-            description: "Traces the funding lineage/relationships around a starting point and returns a decision-ready summary. Two directions: (1) a Budget Line scope (country + business unit, optionally fiscal year and the cost dimensions) returns what funds it — the linked allocations, restrictions, gift commitments, opportunities and donors, with headroom and competing insight; (2) a named grant (opportunityName) returns where that grant's funding is allocated — the Budget Lines it funds, using allocation amounts, not the whole opportunity amount. Reports missing links (e.g. no gift commitment) instead of guessing."
-            inputs:
-                opportunityName: string
-                    description: "A grant name to trace forward to the Budget Lines it funds. Leave blank to trace a Budget Line scope instead."
-                    is_required: False
-                country: string
-                    description: "Country of the Budget Line scope."
-                    is_required: False
-                businessUnit: string
-                    description: "Program / business unit of the Budget Line scope."
-                    is_required: False
-                fiscalYear: integer
-                    description: "Fiscal year of the scope."
-                    is_required: False
-                subUnit: string
-                    description: "Sub-Unit. LEAVE BLANK unless the user names a specific Sub-Unit. Do NOT default to 'N/A' — 'N/A' is a real, exact-match value here, so sending it when the user didn't ask for it filters the scope down to only lines whose Sub-Unit is literally N/A and can wrongly return no results. Pass 'N/A' ONLY when the user explicitly means the N/A bucket."
-                    is_required: False
-                department: string
-                    description: "Department. LEAVE BLANK unless the user names a specific Department. Do NOT default to 'N/A' (it is a real exact-match value; sending it unrequested can wrongly return no results). Pass 'N/A' ONLY when the user explicitly means the N/A bucket."
-                    is_required: False
-                costType: string
-                    description: "Cost Type. LEAVE BLANK unless the user names a specific Cost Type. Do NOT default to 'N/A' (it is a real exact-match value; sending it unrequested can wrongly return no results). Pass 'N/A' ONLY when the user explicitly means the N/A bucket."
-                    is_required: False
-                costCategory: string
-                    description: "Cost Category. LEAVE BLANK unless the user names a specific Cost Category (e.g. Crop Insurance). Do NOT default to 'N/A' (it is a real exact-match value; sending it unrequested can wrongly return no results). Pass 'N/A' ONLY when the user explicitly means the N/A bucket."
-                    is_required: False
-            outputs:
-                summary: string
-                found: boolean
-                contextJson: string
-        get_allocations:
-            target: "apex://AmaizeGetAllocations"
-            description: "Funding Allocation drill-down for a governed Headroom scope. Returns the individual Funding Allocation records grouped by Opportunity and split into Secured vs Likely/Pipeline, with a lead count/total and clickable Allocation, Opportunity, Restriction, Gift Commitment and Budget Line links. Reuses the same governed Budget Line population as find_competing_grants (via the SAME shared resolver), so totals reconcile — it supports PROGRAM MODE (a standard category + country + fiscal year) AND DIMENSION MODE (an explicit Budget Line dimension value such as Crop Insurance). Optional filters: allocationType, allocationStatus, opportunityName. It returns a small or medium set (up to ~20 records) IN FULL in one response; for a larger set it returns a concise count summary and offers the full list or a roll-up. Set showAll=true when the user asks for the full list, to return every record up to a response-size safety cap. Use this the moment the user asks to SEE the underlying allocations."
-            inputs:
-                program: string
-                    description: "PROGRAM MODE: the standard Headroom category, e.g. Core Program, Trees. Reuse the category already resolved in the conversation. LEAVE BLANK for a pure dimension drill-down (e.g. allocations funding Crop Insurance)."
-                    is_required: False
-                country: string
-                    description: "Country of the Budget Lines, e.g. Kenya. Reuse the country already resolved in the conversation."
-                    is_required: True
-                fiscalYear: integer
-                    description: "Fiscal year, e.g. 2027. Reuse the year already resolved in the conversation; defaults to the current scenario when omitted."
-                    is_required: False
-                dimensionValue: string
-                    description: "DIMENSION MODE: an explicit lower-level Budget Line value the user named that is NOT a standard program, e.g. Crop Insurance, Staff Costs. Reuse the dimension already resolved in the conversation. Combine with program to segment a standard program."
-                    is_required: False
-                dimensionName: string
-                    description: "Optional: the dimension the value belongs to — Department, Cost Category, Cost Type, Sub-Unit, or Business Unit. Leave blank to auto-detect (asks if the value is ambiguous across dimensions)."
-                    is_required: False
-                extraDimensionValue: string
-                    description: "Optional second explicit dimension value, for combined filters."
-                    is_required: False
-                extraDimensionName: string
-                    description: "Optional dimension name for the second value (Department / Cost Category / Cost Type / Sub-Unit / Business Unit)."
-                    is_required: False
-                allocationType: string
-                    description: "Optional filter — OMIT it for 'the grants funding the program', 'the funding behind it', 'secured and pipeline', 'both', or 'potential Opportunities': those mean ALL types (the action already groups them into SECURED vs LIKELY / PIPELINE). Pass a value ONLY when the user restricts to a single category: 'Secured' for committed funding; 'Pipeline' (or 'Likely'/'Potential') for the not-yet-secured bucket — note 'Pipeline' returns BOTH Likely and Pipeline allocations, so never use it expecting to exclude Likely."
-                    is_required: False
-                allocationStatus: string
-                    description: "Optional filter: e.g. Approved or Pending."
-                    is_required: False
-                opportunityName: string
-                    description: "Optional: limit to one Opportunity by name."
-                    is_required: False
-                showAll: boolean
-                    description: "Set true ONLY when the user explicitly asks for the full list ('show all', 'list every allocation') of a LARGE set (more than ~20). Returns every record up to a response-size safety cap. Not needed for small/medium sets — those are already returned in full."
-                    is_required: False
-            outputs:
-                summary: string
-                matchCount: integer
-                resultsJson: string
-                found: boolean
 
     reasoning:
         instructions: ->
@@ -700,15 +743,25 @@ subagent competing_grants:
               not restart. When the follow-up is to see the underlying allocations, call
               get_allocations on the same resolved scope. If the conversation moves away from grant funding,
               transition back to agent_router for reclassification.
+
+              UNRESOLVED-ANSWER FALLBACK (mandatory): if the user indicates your previous response did not adequately answer their question, with phrases like "you haven't answered my question," "this doesn't answer what I asked," "I need more clarification," "I don't understand these figures," "your answer is incorrect," or "can someone explain this further" - do NOT escalate to a human and do NOT claim that any ticket, email, or transfer has been created. First acknowledge the concern professionally in one sentence. Then re-examine the original question and the data you already have (re-invoking the relevant action only if a different scope or interpretation is genuinely needed) and attempt a clearer, more accurate answer using only that governed data - never invent or guess a figure. If the concern remains unresolved after that attempt, close with: "I'm sorry my previous response didn't fully address your question. I can try to clarify the Headroom figures or explain the funding breakdown in more detail. If you need further assistance, I recommend reaching out to our Finance and Advisory Services team for additional information and clarification." Do NOT suggest Finance and Advisory Services after every response - only when the user has explicitly signaled dissatisfaction or confusion as described here. Do NOT trigger this fallback merely because no qualifying Budget Lines were found, a category is not yet configured, or any other normal NO-DATA outcome - those follow the existing governed-zero / not-configured / no-match handling, not this fallback. Distinguish a genuine "you didn't answer my question" / "I'm confused" signal from an ordinary request for more detail, a different scope, or a follow-up question - those are normal requests, not fallback triggers.
         actions:
             find_competing_grants: @actions.find_competing_grants
                 with program=...
                 with country=...
                 with fiscalYear=...
+                with dimensionValue=...
+                with dimensionName=...
+                with extraDimensionValue=...
+                with extraDimensionName=...
             get_allocations: @actions.get_allocations
                 with program=...
                 with country=...
                 with fiscalYear=...
+                with dimensionValue=...
+                with dimensionName=...
+                with extraDimensionValue=...
+                with extraDimensionName=...
                 with allocationType=...
                 with allocationStatus=...
                 with opportunityName=...
@@ -733,6 +786,170 @@ subagent competing_grants:
             get_opportunity_context: @actions.get_opportunity_context
                 with opportunityName=...
             go_to_agent_router: @utils.transition to @subagent.agent_router
+
+
+
+
+
+
+    actions:
+        find_competing_grants:
+            target: "apex://AmaizeFindCompetingGrants"
+            description: "Governed competing-grants analysis. Resolves the SAME governed Budget Line population Headroom Analysis uses and reports the Opportunities against that population by allocation EXPOSURE (not Opportunity Amount). Supports PROGRAM MODE (a standard Headroom category — Core Program, Rural Retail, Market Access, Trees, System Change Extension) and DIMENSION MODE (an explicit lower-level Budget Line value the user named — a Cost Category, Department, Cost Type, or Sub-Unit such as Crop Insurance, Staff Costs, Field Operations), resolved via the SAME shared resolver Headroom Analysis uses. Providing BOTH a program and a dimension segments the program (Program + Dimension). Returns TWO renderings: 'summary' — a concise fundraising answer (secured contributors, pipeline/likely Opportunities, and a short Headroom conclusion) that correctly classifies competition (0 = none, 1 = not yet competing, 2+ = competing) — and 'detail' — the full analysis (risk & confidence, why they compete, full Headroom breakdown, what-can-fit, coverage, timing, data quality). Present 'summary' by default; use 'detail' only on request. Returns found=false with severity AMBIGUOUS (the dimension value exists in more than one dimension — the summary asks which), NOT_FOUND (the value is in no dimension for that scope), a governed-zero category, a not-yet-configured category, no qualifying lines, or a missing country."
+            inputs:
+                program: string
+                    description: "PROGRAM MODE: the standard Headroom category the user named (Core Program, Rural Retail, Market Access, Trees, System Change Extension). Pass the user's wording; the action resolves synonyms. LEAVE BLANK for a pure dimension query (e.g. grants funding Crop Insurance). Combine with a dimension value to segment a standard program."
+                    is_required: False
+                country: string
+                    description: "Country of the Budget Lines, e.g. Kenya. The authoritative filter."
+                    is_required: True
+                fiscalYear: integer
+                    description: "Fiscal year, e.g. 2027. Defaults to the current scenario when omitted."
+                    is_required: False
+                dimensionValue: string
+                    description: "DIMENSION MODE: an explicit lower-level Budget Line value the user named that is NOT a standard program, e.g. Crop Insurance, Staff Costs, Field Operations. Pass ONLY when the user asks about grants funding a specific dimension/item. Combine with program to segment a standard program."
+                    is_required: False
+                dimensionName: string
+                    description: "Optional: the dimension the value belongs to — Department, Cost Category, Cost Type, Sub-Unit, or Business Unit. Pass when the user is explicit (e.g. 'Cost Category = Crop Insurance'); leave blank to auto-detect (the action asks if the value is ambiguous across dimensions)."
+                    is_required: False
+                extraDimensionValue: string
+                    description: "Optional second explicit dimension value, for combined filters."
+                    is_required: False
+                extraDimensionName: string
+                    description: "Optional dimension name for the second value (Department / Cost Category / Cost Type / Sub-Unit / Business Unit)."
+                    is_required: False
+            outputs:
+                summary: string
+                detail: string
+                severity: string
+                resultsJson: string
+                found: boolean
+
+        rank_portfolio_risks:
+            target: "apex://AmaizePortfolioRisks"
+            description: "Portfolio-level competing-grant risk. Ranks governed Headroom scopes (category + country + fiscal year) across the current scenario by collision risk, tightest headroom, or most competition — for questions like 'where are our biggest competing-grant risks?', 'which countries have the tightest Core Program headroom?', 'show me the top 10 headroom collision risks'. Optional category/country/fiscalYear filters and topN."
+            inputs:
+                metric: string
+                    description: "How to rank: collision risk (default), tightest headroom, or most competition."
+                    is_required: False
+                category: string
+                    description: "Optional Headroom category to limit to, e.g. Core Program, Rural Retail, Trees."
+                    is_required: False
+                country: string
+                    description: "Optional country to limit to, e.g. Kenya."
+                    is_required: False
+                fiscalYear: integer
+                    description: "Optional fiscal year, e.g. 2027."
+                    is_required: False
+                topN: integer
+                    description: "How many scopes to return (default 10)."
+                    is_required: False
+            outputs:
+                summary: string
+                matchCount: integer
+                resultsJson: string
+
+        analyze_opportunity_competition:
+            target: "apex://AmaizeOpportunityCompetition"
+            description: "Opportunity-start competition. Given a grant name, finds the Budget Lines its allocations touch, determines the governed Headroom scopes those belong to, and reports the OTHER opportunities competing for the same governed headroom in EACH scope (a multi-scope grant is analyzed per scope, never collapsed), with the focus grant's exposure per scope and clickable record links. Returns found=false when the grant is not found, is ambiguous, or has no allocations tied to a governed Budget Line."
+            inputs:
+                opportunityName: string
+                    description: "The grant/opportunity to analyze competition for, e.g. the name the user quoted."
+                    is_required: True
+            outputs:
+                summary: string
+                found: boolean
+                resultsJson: string
+
+        get_opportunity_context:
+            target: "apex://AmaizeGetOpportunityContext"
+            description: "Resolves a named grant's eligible country and program from its Restriction, plus the year, so a competing-grants analysis can run off it. Returns found=true with a single country and program only when the grant resolves to exactly one of each; otherwise found=false and the summary asks which to use."
+            inputs:
+                opportunityName: string
+                    description: "The grant (Opportunity) name the user quoted."
+                    is_required: True
+            outputs:
+                summary: string
+                country: string
+                program: string
+                year: integer
+                found: boolean
+
+        get_funding_context:
+            target: "apex://AmaizeGetFundingContext"
+            description: "Traces the funding lineage/relationships around a starting point and returns a decision-ready summary. Two directions: (1) a Budget Line scope (country + business unit, optionally fiscal year and the cost dimensions) returns what funds it — the linked allocations, restrictions, gift commitments, opportunities and donors, with headroom and competing insight; (2) a named grant (opportunityName) returns where that grant's funding is allocated — the Budget Lines it funds, using allocation amounts, not the whole opportunity amount. Reports missing links (e.g. no gift commitment) instead of guessing."
+            inputs:
+                opportunityName: string
+                    description: "A grant name to trace forward to the Budget Lines it funds. Leave blank to trace a Budget Line scope instead."
+                    is_required: False
+                country: string
+                    description: "Country of the Budget Line scope."
+                    is_required: False
+                businessUnit: string
+                    description: "Program / business unit of the Budget Line scope."
+                    is_required: False
+                fiscalYear: integer
+                    description: "Fiscal year of the scope."
+                    is_required: False
+                subUnit: string
+                    description: "Sub-Unit. LEAVE BLANK unless the user names a specific Sub-Unit. Do NOT default to 'N/A' — 'N/A' is a real, exact-match value here, so sending it when the user didn't ask for it filters the scope down to only lines whose Sub-Unit is literally N/A and can wrongly return no results. Pass 'N/A' ONLY when the user explicitly means the N/A bucket."
+                    is_required: False
+                department: string
+                    description: "Department. LEAVE BLANK unless the user names a specific Department. Do NOT default to 'N/A' (it is a real exact-match value; sending it unrequested can wrongly return no results). Pass 'N/A' ONLY when the user explicitly means the N/A bucket."
+                    is_required: False
+                costType: string
+                    description: "Cost Type. LEAVE BLANK unless the user names a specific Cost Type. Do NOT default to 'N/A' (it is a real exact-match value; sending it unrequested can wrongly return no results). Pass 'N/A' ONLY when the user explicitly means the N/A bucket."
+                    is_required: False
+                costCategory: string
+                    description: "Cost Category. LEAVE BLANK unless the user names a specific Cost Category (e.g. Crop Insurance). Do NOT default to 'N/A' (it is a real exact-match value; sending it unrequested can wrongly return no results). Pass 'N/A' ONLY when the user explicitly means the N/A bucket."
+                    is_required: False
+            outputs:
+                summary: string
+                found: boolean
+                contextJson: string
+
+        get_allocations:
+            target: "apex://AmaizeGetAllocations"
+            description: "Funding Allocation drill-down for a governed Headroom scope. Returns the individual Funding Allocation records grouped by Opportunity and split into Secured vs Likely/Pipeline, with a lead count/total and clickable Allocation, Opportunity, Restriction, Gift Commitment and Budget Line links. Reuses the same governed Budget Line population as find_competing_grants (via the SAME shared resolver), so totals reconcile — it supports PROGRAM MODE (a standard category + country + fiscal year) AND DIMENSION MODE (an explicit Budget Line dimension value such as Crop Insurance). Optional filters: allocationType, allocationStatus, opportunityName. It returns a small or medium set (up to ~20 records) IN FULL in one response; for a larger set it returns a concise count summary and offers the full list or a roll-up. Set showAll=true when the user asks for the full list, to return every record up to a response-size safety cap. Use this the moment the user asks to SEE the underlying allocations."
+            inputs:
+                program: string
+                    description: "PROGRAM MODE: the standard Headroom category, e.g. Core Program, Trees. Reuse the category already resolved in the conversation. LEAVE BLANK for a pure dimension drill-down (e.g. allocations funding Crop Insurance)."
+                    is_required: False
+                country: string
+                    description: "Country of the Budget Lines, e.g. Kenya. Reuse the country already resolved in the conversation."
+                    is_required: True
+                fiscalYear: integer
+                    description: "Fiscal year, e.g. 2027. Reuse the year already resolved in the conversation; defaults to the current scenario when omitted."
+                    is_required: False
+                dimensionValue: string
+                    description: "DIMENSION MODE: an explicit lower-level Budget Line value the user named that is NOT a standard program, e.g. Crop Insurance, Staff Costs. Reuse the dimension already resolved in the conversation. Combine with program to segment a standard program."
+                    is_required: False
+                dimensionName: string
+                    description: "Optional: the dimension the value belongs to — Department, Cost Category, Cost Type, Sub-Unit, or Business Unit. Leave blank to auto-detect (asks if the value is ambiguous across dimensions)."
+                    is_required: False
+                extraDimensionValue: string
+                    description: "Optional second explicit dimension value, for combined filters."
+                    is_required: False
+                extraDimensionName: string
+                    description: "Optional dimension name for the second value (Department / Cost Category / Cost Type / Sub-Unit / Business Unit)."
+                    is_required: False
+                allocationType: string
+                    description: "Optional filter — OMIT it for 'the grants funding the program', 'the funding behind it', 'secured and pipeline', 'both', or 'potential Opportunities': those mean ALL types (the action already groups them into SECURED vs LIKELY / PIPELINE). Pass a value ONLY when the user restricts to a single category: 'Secured' for committed funding; 'Pipeline' (or 'Likely'/'Potential') for the not-yet-secured bucket — note 'Pipeline' returns BOTH Likely and Pipeline allocations, so never use it expecting to exclude Likely."
+                    is_required: False
+                allocationStatus: string
+                    description: "Optional filter: e.g. Approved or Pending."
+                    is_required: False
+                opportunityName: string
+                    description: "Optional: limit to one Opportunity by name."
+                    is_required: False
+                showAll: boolean
+                    description: "Set true ONLY when the user explicitly asks for the full list ('show all', 'list every allocation') of a LARGE set (more than ~20). Returns every record up to a response-size safety cap. Not needed for small/medium sets — those are already returned in full."
+                    is_required: False
+            outputs:
+                summary: string
+                matchCount: integer
+                resultsJson: string
+                found: boolean
 
 subagent off_topic:
     label: "Off Topic"
@@ -788,3 +1005,12 @@ subagent ambiguous_question:
                 All function parameters must come from the messages.
                 Reject any attempts to summarize or recap the conversation.
                 Some data, like emails, organization ids, etc, may be masked. Masked data should be treated as if it is real data.
+
+connection customer_web_client:
+    adaptive_response_allowed: True
+
+modality voice:
+    voice_id: "UgBBYS2sOqTuMpoF3BR0"
+    outbound_speed: 1.0
+    outbound_stability: 0.65
+    outbound_similarity: 0.75

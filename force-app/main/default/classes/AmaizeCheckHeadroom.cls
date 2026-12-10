@@ -143,7 +143,7 @@ public with sharing class AmaizeCheckHeadroom {
                        Gift_Commitment__r.Opportunity.Amount,
                        Gift_Commitment__r.Opportunity.Probability,
                        Gift_Commitment__r.Opportunity.StageName,
-                       Gift_Commitment__r.Opportunity.Guardian__c
+                       Gift_Commitment__r.Opportunity.AccountId
                 FROM Restriction__c
                 WHERE Restriction_Country__c IN :countries
                   AND Gift_Commitment__r.OpportunityId != null
@@ -164,6 +164,11 @@ public with sharing class AmaizeCheckHeadroom {
             }
         }
 
+        // Relationship Manager (donor Account Guardian) for the competing grants, in ONE lookup.
+        Set<Id> accountIds = new Set<Id>();
+        for (CompetingGrant cg : comps) { if (cg.opp.AccountId != null) { accountIds.add(cg.opp.AccountId); } }
+        guardianByAccount = GuardianResolver.namesByAccountId(accountIds);
+
         // ---- Now answer each request from the data we already loaded. ----
         for (Request req : requests) {
             results.add(answerOne(req, groups, comps, currentFy));
@@ -171,11 +176,19 @@ public with sharing class AmaizeCheckHeadroom {
         return results;
     }
 
+    // Donor Account Id -> Relationship Manager (Account Guardian), loaded once per check() call.
+    private static Map<Id, String> guardianByAccount = new Map<Id, String>();
+
+    /** Relationship Manager for a grant, or null when none / not visible to the running user. */
+    private static String guardianFor(Opportunity o) {
+        return (o == null || o.AccountId == null) ? null : guardianByAccount.get(o.AccountId);
+    }
+
     /** A grant competing for headroom, paired with the specific country + program its restriction names. */
     private class CompetingGrant {
         String country;       // from Restriction__c.Restriction_Country__c
         String businessUnit;  // from Restriction__c.Business_Unit__c (the program)
-        Opportunity opp;      // Name, Amount, Probability, StageName, Guardian__c
+        Opportunity opp;      // Name, Amount, Probability, StageName, AccountId
     }
 
     /** A budget-line group, aggregated by (country, business unit, fiscal year). */
@@ -364,8 +377,8 @@ public with sharing class AmaizeCheckHeadroom {
                 + 'There\'s about ' + AmaizeFormat.money(combined.securedHeadroom) + ' of headroom on secured funding, but '
                 + risk;
             recommendation = '**Recommendation:** Confirm with Grants Finance'
-                + (topDeal != null && String.isNotBlank(topDeal.Guardian__c)
-                    ? ' (and check the pipeline deal with ' + topDeal.Guardian__c + ')'
+                + (String.isNotBlank(guardianFor(topDeal))
+                    ? ' (and check the pipeline deal with ' + guardianFor(topDeal) + ')'
                     : '')
                 + ' before pitching.';
         }

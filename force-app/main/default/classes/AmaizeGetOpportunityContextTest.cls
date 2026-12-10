@@ -9,7 +9,7 @@ private class AmaizeGetOpportunityContextTest {
 
     @TestSetup
     static void setup() {
-        AmaizeTestData.makeAll();
+        GrantContextTestData.makeGrants();
     }
 
     private static AmaizeGetOpportunityContext.Result run(String name) {
@@ -107,5 +107,83 @@ private class AmaizeGetOpportunityContextTest {
             'Should explain there is no program restriction: ' + r.summary);
         System.assert(r.summary.containsIgnoreCase('scan all of Kenya'),
             'Should offer to scan all of the country\'s programs: ' + r.summary);
+    }
+
+    /* ---------------- Relationship Manager (Account Guardian) + security ---------------- */
+
+    @isTest
+    static void singleMatchNamesAccountGuardianAsRm() {
+        // The RM is the donor Account's Guardian (here the "Jeremy Osir" Contact), not the
+        // Opportunity Owner and not a field on the Opportunity.
+        Test.startTest();
+        AmaizeGetOpportunityContext.Result r = run('Continental Dev Bank');
+        Test.stopTest();
+        System.assertEquals(true, r.found);
+        System.assert(r.summary.contains(', RM Jeremy Osir'), r.summary);
+        System.assert(!r.summary.contains(UserInfo.getName()), 'never the Opportunity Owner: ' + r.summary);
+    }
+
+    @isTest
+    static void inaccessibleGuardianDoesNotBlockContext() {
+        GuardianResolver.forceInaccessible = true;
+        Test.startTest();
+        AmaizeGetOpportunityContext.Result r = run('Continental Dev Bank');
+        Test.stopTest();
+        // Identical resolution, just without the optional RM.
+        System.assertEquals(true, r.found);
+        System.assertEquals('Kenya', r.country);
+        System.assertEquals('Core Program - KE', r.program);
+        System.assertEquals(2027, r.year);
+        System.assert(!r.summary.contains(', RM '), r.summary);
+    }
+
+    @isTest
+    static void bulkRequestsUseBoundedQueries() {
+        List<AmaizeGetOpportunityContext.Request> reqs = new List<AmaizeGetOpportunityContext.Request>();
+        for (String n : new List<String>{ 'Continental Dev Bank', 'Greenfield', 'Twin Program Kenya',
+                'No Purpose Kenya', 'Nonexistent Grant XYZ' }) {
+            AmaizeGetOpportunityContext.Request req = new AmaizeGetOpportunityContext.Request();
+            req.opportunityName = n;
+            reqs.add(req);
+        }
+        Test.startTest();
+        Integer before = Limits.getQueries();
+        List<AmaizeGetOpportunityContext.Result> res = AmaizeGetOpportunityContext.getContext(reqs);
+        Integer used = Limits.getQueries() - before;
+        Test.stopTest();
+        System.assertEquals(5, res.size());
+        System.assert(used <= 2, 'one Restriction query + one Guardian query for all requests, used ' + used);
+        System.assertEquals('Kenya', res[0].country);
+        System.assertEquals(false, res[4].found);
+    }
+
+    @isTest
+    static void quoteInNameIsBoundNotInjected() {
+        // Tokens are bound variables; hostile punctuation can neither break nor widen the query.
+        Test.startTest();
+        AmaizeGetOpportunityContext.Result r = run('Continental\' OR Name LIKE \'% Dev Bank');
+        Test.stopTest();
+        System.assertNotEquals(null, r);
+        System.assert(r.found != true || r.country == 'Kenya', 'never resolves an unrelated grant: ' + r.summary);
+    }
+
+    @isTest
+    static void lowAccessUserSeesNoGrantContext() {
+        User u = GuardianTestUsers.minimumAccessUser();
+        AmaizeGetOpportunityContext.Result r;
+        Exception denied;
+        Test.startTest();
+        System.runAs(u) {
+            try { r = run('Continental Dev Bank'); } catch (Exception e) { denied = e; }
+        }
+        Test.stopTest();
+        if (denied != null) {
+            System.assert(denied instanceof QueryException || denied instanceof NoAccessException,
+                'user-mode enforcement, no system-mode fallback: ' + denied);
+            return;
+        }
+        System.assertEquals(false, r.found, 'restricted grant data is not returned');
+        System.assertEquals(null, r.country);
+        System.assert(!r.summary.contains('$'), 'no amounts exposed: ' + r.summary);
     }
 }
