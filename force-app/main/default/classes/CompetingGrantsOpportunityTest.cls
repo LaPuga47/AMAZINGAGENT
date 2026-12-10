@@ -50,10 +50,9 @@ private class CompetingGrantsOpportunityTest {
         // One grant with restrictions in two countries -> two governed scopes (Core Program in
         // Kenya and Rwanda). Each restriction's match key links its allocation to its own line
         // (mirrors real data), so the analysis expands into two separate scopes.
-        Account donor = HeadroomTestData.makeDonorAccount('Multi Scope Donor');
+        Account donor = HeadroomTestData.makeDonorAccount('Multi Scope Donor', 'RM A');
         Opportunity opp = new Opportunity(Name = 'Multi Scope Grant', AccountId = donor.Id,
-            Country_Tag__c = 'Kenya', Theme_Tag__c = 'Agroforestry/Tree', StageName = 'Negotiation',
-            CloseDate = Date.newInstance(2027, 6, 1), Guardian__c = 'RM A');
+            StageName = 'Negotiation', CloseDate = Date.newInstance(2027, 6, 1));
         insert opp;
         opp.Probability = 25; update opp;   // Pipeline
         GiftCommitment gc = new GiftCommitment(Name = 'MS GC', DonorId = donor.Id,

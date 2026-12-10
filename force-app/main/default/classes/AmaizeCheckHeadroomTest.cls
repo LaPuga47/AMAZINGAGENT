@@ -192,4 +192,29 @@ private class AmaizeCheckHeadroomTest {
         Test.stopTest();
         System.assertEquals(3, res.size(), 'Should return one result per request');
     }
+
+    @isTest
+    static void limitedRecommendationNamesAccountGuardian() {
+        // Kenya Field Building is Limited; its competing grant (Twin Program Kenya) belongs to a
+        // donor whose Account Guardian is "Jeremy Osir" — that Contact is the RM named here.
+        Test.startTest();
+        AmaizeCheckHeadroom.Result r = run('Kenya', 'Field Building', 2027);
+        Test.stopTest();
+        System.assertEquals('Some Headroom Available', r.signal);
+        System.assert(r.summary.contains('(and check the pipeline deal with Jeremy Osir)'), r.summary);
+    }
+
+    @isTest
+    static void limitedRecommendationOmitsInaccessibleGuardian() {
+        AmaizeCheckHeadroom.Result visible = run('Kenya', 'Field Building', 2027);
+        GuardianResolver.resetCache();
+        GuardianResolver.forceInaccessible = true;
+        Test.startTest();
+        AmaizeCheckHeadroom.Result hidden = run('Kenya', 'Field Building', 2027);
+        Test.stopTest();
+        System.assertEquals(visible.signal, hidden.signal, 'the verdict does not depend on the RM');
+        System.assert(!hidden.summary.contains('check the pipeline deal with'), hidden.summary);
+        System.assertEquals(visible.summary.replace(' (and check the pipeline deal with Jeremy Osir)', ''),
+            hidden.summary, 'only the optional RM text differs');
+    }
 }

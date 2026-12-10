@@ -158,7 +158,7 @@ public with sharing class AmaizeGetFundingContext {
             for (Allocation__c a : fc.allocations) {
                 Opportunity o = opp(a);
                 if (o != null) { opps.add(o.Id); }
-                rows.add(allocationRow(a, iso));
+                rows.add(allocationRow(a, iso, fc.guardianByAccountId));
             }
             linked = '\n\n**Funding Detail** (' + fc.allocations.size() + ' allocation'
                 + (fc.allocations.size() == 1 ? '' : 's') + ' from ' + opps.size() + ' grant'
@@ -182,11 +182,13 @@ public with sharing class AmaizeGetFundingContext {
         return head + funding + linked + insight + dataQuality(fc) + nextStep(fc);
     }
 
-    private static String allocationRow(Allocation__c a, String iso) {
+    private static String allocationRow(Allocation__c a, String iso, Map<Id, String> guardianByAccountId) {
         Opportunity o = opp(a);
         String donor = (o != null && o.Account != null) ? o.Account.Name : null;
         String restr = (a.Restriction__r != null) ? a.Restriction__r.Business_Unit__c : null;
         Boolean gc = a.Restriction__r != null && a.Restriction__r.Gift_Commitment__r != null;
+        String guardian = (o != null && o.AccountId != null && guardianByAccountId != null)
+            ? guardianByAccountId.get(o.AccountId) : null;
         return '- **' + (o != null ? o.Name : '(grant not linked)') + '**'
             + (donor != null ? ' — ' + donor : '')
             + ': ' + AmaizeFormat.money(a.Funds_Allocated__c, iso)
@@ -195,7 +197,7 @@ public with sharing class AmaizeGetFundingContext {
             + (o != null && o.Probability != null ? ' · ' + String.valueOf(Integer.valueOf(o.Probability)) + '%' : '')
             + (restr != null ? ' · restriction ' + restr : '')
             + ' · gift commitment ' + (gc ? 'linked' : '_not linked_')
-            + (o != null && String.isNotBlank(o.Guardian__c) ? ' · owner ' + o.Guardian__c : '');
+            + (String.isNotBlank(guardian) ? ' · owner ' + guardian : '');
     }
 
     /* ---------------- Opportunity direction: where this grant is allocated ---------------- */

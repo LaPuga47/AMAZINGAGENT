@@ -9,6 +9,10 @@
  * GiftCommitments are created WITHOUT an Opportunity so Allocation.Probability__c is
  * null; that keeps the "Classify Allocation Type by Probability" flow from firing, so
  * the Allocation_Type__c we set stands. No SeeAllData.
+ *
+ * The Relationship Manager is the donor Account's Guardian (Account_Guardian__c, a Contact).
+ * Opportunities carry no Country/Theme tag or Guardian text field — those Opportunity fields
+ * do not exist in every target org; country and program come from the Restriction.
  */
 @isTest
 public class HeadroomTestData {
@@ -100,9 +104,7 @@ public class HeadroomTestData {
         // "Opportunity After Save Flow" does not attempt to send a templated email.
         Opportunity opp = new Opportunity(
             Name = 'HR TEST OPP', AccountId = donor.Id,
-            Country_Tag__c = country, Theme_Tag__c = 'Agroforestry/Tree',
-            StageName = 'Negotiation', CloseDate = Date.newInstance(2027, 6, 1),
-            Guardian__c = 'Test RM');
+            StageName = 'Negotiation', CloseDate = Date.newInstance(2027, 6, 1));
         insert opp;
         opp.Probability = probabilityFor(desiredType);
         update opp;
@@ -163,19 +165,15 @@ public class HeadroomTestData {
      */
     public static List<Allocation__c> makeAllocations(List<AllocSpec> specs, Id budgetLineId,
             String country, String businessUnit) {
-        List<Contact> guardians = new List<Contact>();
-        for (Integer i = 0; i < specs.size(); i++) {
-            donorCounter++;
-            guardians.add(new Contact(LastName = 'HR Bulk Donor ' + donorCounter + ' Guardian'));
-        }
-        insert guardians;
-
+        // Every bulk donor shares the default Guardian, so all grants have one Relationship Manager.
+        Contact guardian = guardianContact(DEFAULT_GUARDIAN);
         Id rt = businessAccountRecordTypeId();
         List<Account> accounts = new List<Account>();
         for (Integer i = 0; i < specs.size(); i++) {
+            donorCounter++;
             Account a = new Account(
-                Name = 'HR Bulk Donor ' + guardians[i].LastName, Type = 'Foundation',
-                Account_Guardian__c = guardians[i].Id, BillingCity = 'Nairobi', BillingCountry = 'Kenya');
+                Name = 'HR Bulk Donor ' + donorCounter, Type = 'Foundation',
+                Account_Guardian__c = guardian.Id, BillingCity = 'Nairobi', BillingCountry = 'Kenya');
             if (rt != null) { a.RecordTypeId = rt; }
             accounts.add(a);
         }
@@ -187,9 +185,7 @@ public class HeadroomTestData {
         for (Integer i = 0; i < specs.size(); i++) {
             opps.add(new Opportunity(
                 Name = 'HR Bulk OPP ' + i, AccountId = accounts[i].Id,
-                Country_Tag__c = country, Theme_Tag__c = 'Agroforestry/Tree',
-                StageName = 'Negotiation', CloseDate = Date.newInstance(2027, 6, 1),
-                Guardian__c = 'Test RM'));
+                StageName = 'Negotiation', CloseDate = Date.newInstance(2027, 6, 1)));
         }
         insert opps;
         for (Integer i = 0; i < specs.size(); i++) {
@@ -240,20 +236,20 @@ public class HeadroomTestData {
      */
     public static void makeOppAllocations(String desiredType, List<Id> budgetLineIds, Decimal amountEach,
             String country, String businessUnit) {
-        makeOppAllocations(desiredType, budgetLineIds, amountEach, country, businessUnit, null, 'Test RM');
+        makeOppAllocations(desiredType, budgetLineIds, amountEach, country, businessUnit, null, DEFAULT_GUARDIAN);
     }
 
     /**
      * As above, plus an optional Opportunity Amount (set via update to avoid the insert-time
-     * email flow) and owner, for allocation-coverage / confidence tests.
+     * email flow) and owner, for allocation-coverage / confidence tests. The owner is the
+     * Relationship Manager: the name of the donor Account's Guardian Contact.
      */
     public static void makeOppAllocations(String desiredType, List<Id> budgetLineIds, Decimal amountEach,
             String country, String businessUnit, Decimal opportunityAmount, String owner) {
-        Account donor = makeDonorAccount('HR Multi Donor');
+        Account donor = makeDonorAccount('HR Multi Donor', String.isBlank(owner) ? DEFAULT_GUARDIAN : owner);
         Opportunity opp = new Opportunity(
-            Name = 'HR MULTI OPP', AccountId = donor.Id, Country_Tag__c = country,
-            Theme_Tag__c = 'Agroforestry/Tree', StageName = 'Negotiation',
-            CloseDate = Date.newInstance(2027, 6, 1), Guardian__c = owner);
+            Name = 'HR MULTI OPP', AccountId = donor.Id, StageName = 'Negotiation',
+            CloseDate = Date.newInstance(2027, 6, 1));
         insert opp;
         opp.Probability = probabilityFor(desiredType);
         if (opportunityAmount != null) { opp.Amount = opportunityAmount; }
@@ -280,15 +276,38 @@ public class HeadroomTestData {
 
     private static Integer donorCounter = 0;
 
+    /** Default Relationship Manager (Account Guardian name) for factory donors. */
+    public static final String DEFAULT_GUARDIAN = 'Test RM';
+
+    // Guardian Contacts created in this transaction, by name (one Contact per Relationship Manager).
+    private static Map<String, Contact> guardiansByName = new Map<String, Contact>();
+
+    /** The Guardian Contact with this name (Contact.Name == the given name), created once. */
+    public static Contact guardianContact(String guardianName) {
+        Contact c = guardiansByName.get(guardianName);
+        if (c == null) {
+            c = new Contact(LastName = guardianName);
+            Database.DMLOptions dml = new Database.DMLOptions();
+            dml.duplicateRuleHeader.allowSave = true;
+            Database.insert(c, dml);
+            guardiansByName.put(guardianName, c);
+        }
+        return c;
+    }
+
     /** A donor Account that satisfies the org's Account validation rules. */
     public static Account makeDonorAccount(String name) {
+        return makeDonorAccount(name, DEFAULT_GUARDIAN);
+    }
+
+    /** A donor Account whose Guardian (Relationship Manager) is the named Contact. */
+    public static Account makeDonorAccount(String name, String guardianName) {
         donorCounter++;
         String unique = name + ' ' + donorCounter;
-        Contact guardian = new Contact(LastName = unique + ' Guardian');
-        insert guardian;
         Account a = new Account(
             Name = unique, Type = 'Foundation',
-            Account_Guardian__c = guardian.Id, BillingCity = 'Nairobi', BillingCountry = 'Kenya');
+            Account_Guardian__c = guardianContact(guardianName).Id,
+            BillingCity = 'Nairobi', BillingCountry = 'Kenya');
         Id rt = businessAccountRecordTypeId();
         if (rt != null) { a.RecordTypeId = rt; }
         // Bypass any Account duplicate rule so multiple test donors can be created in one run.
@@ -296,6 +315,34 @@ public class HeadroomTestData {
         dml.duplicateRuleHeader.allowSave = true;
         Database.insert(a, dml);
         return a;
+    }
+
+    /**
+     * A donor Account with NO Guardian. The org may require a Guardian on save, so when a
+     * Guardian-less insert is rejected we create the Account with a temporary Guardian and
+     * delete that Contact, which clears the lookup (no validation rule runs on the clear).
+     */
+    public static Account makeDonorAccountWithoutGuardian(String name) {
+        donorCounter++;
+        String unique = name + ' ' + donorCounter;
+        Account a = new Account(Name = unique, Type = 'Foundation', BillingCity = 'Nairobi', BillingCountry = 'Kenya');
+        Id rt = businessAccountRecordTypeId();
+        if (rt != null) { a.RecordTypeId = rt; }
+        Database.DMLOptions dml = new Database.DMLOptions();
+        dml.duplicateRuleHeader.allowSave = true;
+        dml.optAllOrNone = false;
+        Database.SaveResult sr = Database.insert(a, dml);
+        dml.optAllOrNone = true;
+        if (!sr.isSuccess()) {
+            Contact temp = new Contact(LastName = unique + ' Temporary Guardian');
+            Database.insert(temp, dml);
+            a = new Account(Name = unique, Type = 'Foundation', Account_Guardian__c = temp.Id,
+                BillingCity = 'Nairobi', BillingCountry = 'Kenya');
+            if (rt != null) { a.RecordTypeId = rt; }
+            Database.insert(a, dml);
+            delete temp;
+        }
+        return [SELECT Id, Name, Account_Guardian__c FROM Account WHERE Id = :a.Id];
     }
 
     private static Id businessAccountRecordTypeId() {

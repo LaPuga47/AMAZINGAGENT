@@ -75,16 +75,23 @@ public class AmaizeTestData {
         specs.get(5).secondCountry = 'Kenya';
         specs.get(5).secondProgram = 'Field Building - KE';
 
-        // One guardian Contact shared by all the funder accounts.
-        Contact guardian = new Contact(LastName = 'A-maize-ing Demo Guardian');
-        insert guardian;
+        // One Guardian Contact per Relationship Manager. The RM shown for a grant is its donor
+        // Account's Guardian (Account_Guardian__r.Name), so each funder points at its RM's Contact.
+        Map<String, Contact> guardianByName = new Map<String, Contact>();
+        for (GrantSpec sp : specs) {
+            if (!guardianByName.containsKey(sp.guardian)) {
+                guardianByName.put(sp.guardian, new Contact(LastName = sp.guardian));
+            }
+        }
+        insert guardianByName.values();
 
         // One funder account per grant, named with the searchable tokens.
         List<Account> funders = new List<Account>();
         for (GrantSpec sp : specs) {
             Account a = new Account(
                 Name = sp.name, Type = 'Foundation',
-                Account_Guardian__c = guardian.Id, BillingCity = 'Nairobi', BillingCountry = 'Kenya');
+                Account_Guardian__c = guardianByName.get(sp.guardian).Id,
+                BillingCity = 'Nairobi', BillingCountry = 'Kenya');
             if (orgRtId != null) a.RecordTypeId = orgRtId;
             funders.add(a);
         }
@@ -94,10 +101,15 @@ public class AmaizeTestData {
         List<Opportunity> grants = new List<Opportunity>();
         for (Integer i = 0; i < specs.size(); i++) {
             GrantSpec sp = specs[i];
-            grants.add(new Opportunity(
+            Opportunity o = new Opportunity(
                 Name = sp.name, AccountId = funders[i].Id,
-                Country_Tag__c = sp.country, Theme_Tag__c = sp.theme, StageName = sp.stage,
-                CloseDate = sp.closeDate, Guardian__c = sp.guardian));
+                StageName = sp.stage, CloseDate = sp.closeDate);
+            // Legacy-only Opportunity tags (read by AmaizeSearchSimilarGrants / AmaizeCreateGrantSchedule,
+            // which are not part of the agent). Set dynamically ONLY where the org still has them,
+            // so this factory compiles and runs in orgs without those fields.
+            putIfFieldExists(o, 'Country_Tag__c', sp.country);
+            putIfFieldExists(o, 'Theme_Tag__c', sp.theme);
+            grants.add(o);
         }
         insert grants;
 
@@ -224,12 +236,20 @@ public class AmaizeTestData {
         return [SELECT Id FROM Budget_Scenario__c WHERE Is_Current_Scenario__c = true LIMIT 1].Id;
     }
 
+    private static final Map<String, Schema.SObjectField> OPPORTUNITY_FIELDS =
+        Opportunity.SObjectType.getDescribe().fields.getMap();
+
+    /** Set a field by API name only when it exists on Opportunity in this org. */
+    private static void putIfFieldExists(Opportunity o, String fieldName, Object value) {
+        if (OPPORTUNITY_FIELDS.containsKey(fieldName.toLowerCase())) { o.put(fieldName, value); }
+    }
+
     /** A grant fixture spec: the searchable name plus the demo signal values. */
     private class GrantSpec {
         String name;
         String country;
         String program;         // Restriction__c.Business_Unit__c for the primary restriction
-        String theme;           // Opportunity.Theme_Tag__c (legacy; kept for unrelated tests)
+        String theme;           // Opportunity.Theme_Tag__c (legacy; set only where the field exists)
         String stage;
         Date closeDate;
         Decimal amount;

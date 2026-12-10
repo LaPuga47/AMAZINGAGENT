@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>Dimension_Check</members>
+        <members>Followup_Check</members>
+        <members>Headroom_Allocations_Eval</members>
+        <members>Headroom_Breakdown_Eval</members>
+        <members>Headroom_Competing_Eval</members>
+        <members>Headroom_Consistency_Eval</members>
+        <members>Headroom_Dimension_Eval</members>
+        <members>Headroom_Lineage_Eval</members>
+        <members>Headroom_MultiCountry_Eval</members>
+        <members>Headroom_NextYear_Eval</members>
+        <members>Headroom_Routing_Eval</members>
+        <members>Headroom_Spacing_Eval</members>
+        <members>Headroom_Starters_Eval</members>
+        <members>Link_Render_Check</members>
+        <name>AiTestingDefinition</name>
+    </types>
+    <version>67.0</version>
+</Package>

@@ -71,6 +71,7 @@ public with sharing class FundingContextService {
         fc.allocations = dedupeAllocations(all);
 
         analyseGraph(fc);
+        resolveGuardians(fc);
         fc.severity = CompetingGrantsService.severityFor(fc.securedHeadroom, fc.combinedCompeting, fc.probWeightedCompeting);
         fc.status = FundingContext.Status.FOUND_BUDGET_LINE;
         return fc;
@@ -115,6 +116,7 @@ public with sharing class FundingContextService {
             if (fc.currencyIsoCode == null) { fc.currencyIsoCode = a.CurrencyIsoCode; }
         }
         countDataQuality(fc);
+        resolveGuardians(fc);
         fc.status = FundingContext.Status.FOUND_OPPORTUNITY;
         return fc;
     }
@@ -132,6 +134,25 @@ public with sharing class FundingContextService {
         }
         fc.potentialExcess = fc.combinedCompeting - fc.securedHeadroom;
         countDataQuality(fc);
+    }
+
+    /**
+     * Relationship Manager (donor Account Guardian) for every grant in the graph, in ONE bulk
+     * lookup. Optional context — never affects the financial figures or the status.
+     */
+    private void resolveGuardians(FundingContext fc) {
+        Set<Id> accountIds = new Set<Id>();
+        if (fc.focusOpportunity != null && fc.focusOpportunity.AccountId != null) {
+            accountIds.add(fc.focusOpportunity.AccountId);
+        }
+        for (Allocation__c a : fc.allocations) {
+            if (a.Restriction__r != null && a.Restriction__r.Gift_Commitment__r != null
+                    && a.Restriction__r.Gift_Commitment__r.Opportunity != null
+                    && a.Restriction__r.Gift_Commitment__r.Opportunity.AccountId != null) {
+                accountIds.add(a.Restriction__r.Gift_Commitment__r.Opportunity.AccountId);
+            }
+        }
+        fc.guardianByAccountId = GuardianResolver.namesByAccountId(accountIds);
     }
 
     private void countDataQuality(FundingContext fc) {
@@ -167,7 +188,7 @@ public with sharing class FundingContextService {
             i++;
         }
         binds.put('lim', 200);
-        String soql = 'SELECT Id, Name, Amount, StageName, Probability, CloseDate, Guardian__c, Account.Name '
+        String soql = 'SELECT Id, Name, Amount, StageName, Probability, CloseDate, AccountId, Account.Name '
             + 'FROM Opportunity WHERE StageName != \'Closed Lost\' AND ' + String.join(likes, ' AND ')
             + ' LIMIT :lim';
         List<Opportunity> candidates = Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE);

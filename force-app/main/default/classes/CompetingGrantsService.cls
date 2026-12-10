@@ -116,7 +116,7 @@ public with sharing class CompetingGrantsService {
                 g = new CompetingGrant();
                 g.opportunityId = o.Id; g.opportunityName = o.Name;
                 g.accountId = o.AccountId; g.donorName = (o.Account != null) ? o.Account.Name : null;
-                g.owner = o.Guardian__c; g.stage = o.StageName; g.probability = o.Probability;
+                g.stage = o.StageName; g.probability = o.Probability;
                 g.closeDate = o.CloseDate; g.opportunityAmount = o.Amount; g.currencyIsoCode = a.CurrencyIsoCode;
                 byOpp.put(o.Id, g);
             }
@@ -164,8 +164,15 @@ public with sharing class CompetingGrantsService {
             totalMappedByOpp.put(o.Id, cur + AmaizeBudgetHeadroom.nz(a.Funds_Allocated__c));
         }
 
+        // Relationship Manager (donor Account Guardian) for every grant in ONE bulk lookup.
+        // Optional context: missing or inaccessible Guardians leave owner null.
+        Set<Id> accountIds = new Set<Id>();
+        for (CompetingGrant g : r.grants) { if (g.accountId != null) { accountIds.add(g.accountId); } }
+        Map<Id, String> guardianByAccount = GuardianResolver.namesByAccountId(accountIds);
+
         Set<String> owners = new Set<String>();
         for (CompetingGrant g : r.grants) {
+            g.owner = (g.accountId != null) ? guardianByAccount.get(g.accountId) : null;
             g.totalMappedAllocation = totalMappedByOpp.containsKey(g.opportunityId)
                 ? totalMappedByOpp.get(g.opportunityId) : g.allocatedAmount;
             g.exposureElsewhere = g.totalMappedAllocation - g.allocatedAmount;
@@ -311,7 +318,8 @@ public with sharing class CompetingGrantsService {
         Opportunity opp = hits[0];
         r.opportunityId = opp.Id; r.opportunityName = opp.Name; r.accountId = opp.AccountId;
         r.donorName = (opp.Account != null) ? opp.Account.Name : null;
-        r.owner = opp.Guardian__c; r.stage = opp.StageName; r.opportunityAmount = opp.Amount;
+        r.owner = GuardianResolver.nameFor(opp.AccountId);
+        r.stage = opp.StageName; r.opportunityAmount = opp.Amount;
 
         List<Allocation__c> allocs = allocations.byOpportunityId(opp.Id);
         Set<Id> blIds = new Set<Id>();
@@ -376,7 +384,7 @@ public with sharing class CompetingGrantsService {
             i++;
         }
         binds.put('lim', 200);
-        String soql = 'SELECT Id, Name, Amount, StageName, Probability, CloseDate, Guardian__c, '
+        String soql = 'SELECT Id, Name, Amount, StageName, Probability, CloseDate, '
             + 'AccountId, Account.Name FROM Opportunity WHERE StageName != \'Closed Lost\' AND '
             + String.join(likes, ' AND ') + ' LIMIT :lim';
         return AmaizeMatch.tokenMatch(name, Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE));

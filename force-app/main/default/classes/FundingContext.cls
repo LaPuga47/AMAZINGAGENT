@@ -25,6 +25,9 @@ public with sharing class FundingContext {
     // The funding graph: Budget Lines in scope + the allocations linking funding to them.
     public List<Budget_Line__c> budgetLines = new List<Budget_Line__c>();
     public List<Allocation__c> allocations = new List<Allocation__c>();  // lineage anchor
+    // Relationship Manager per donor Account (Account_Guardian__r.Name). Optional: only Accounts
+    // with a Guardian the running user can see are present.
+    public Map<Id, String> guardianByAccountId = new Map<Id, String>();
     public String currencyIsoCode;
 
     // Headroom (budget-line direction), summed from stored fields.
