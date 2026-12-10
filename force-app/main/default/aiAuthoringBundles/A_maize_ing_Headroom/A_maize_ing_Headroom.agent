@@ -9,7 +9,7 @@ system:
         welcome_screen: True
         starter_prompts:
             - "Analyze funding gaps across programs"
-            - "Compare headrooom in different countries"
+            - "Compare headroom in different countries"
             - "Identify competing grants in the pipeline"
 
 config:
@@ -436,7 +436,7 @@ subagent headroom_analysis:
             progress_indicator_message: "Checking the Headroom position..."
             source: "Analyze_Budget_Line_Headroom"
             target: "apex://AmaizeAnalyzeHeadroom"
-                                                                                                                                                                                                                        
+
             inputs:
                 "country": string
                     description: |
@@ -486,7 +486,7 @@ subagent headroom_analysis:
                     label: "Program"
                     is_required: False
                     is_user_input: False
-                                                                                                                                                                                                                        
+
             outputs:
                 "card": object
                     description: |
@@ -535,7 +535,7 @@ subagent headroom_analysis:
             progress_indicator_message: "Checking the Headroom position..."
             source: "Headroom_Position_Card_Render"
             target: "flow://Headroom_Position_Card_Render"
-                                                                                                                                        
+
             inputs:
                 "country": string
                     description: |
@@ -573,14 +573,13 @@ subagent headroom_analysis:
                     label: "fiscalYear"
                     is_required: False
                     is_user_input: False
-                    complex_data_type_name: "lightning__numberType"
                 "program": string
                     description: |
                       Standard Headroom category / program for PROGRAM MODE, e.g. Core Program, Rural Retail, Market Access, Trees, System Change Extension, Unrestricted, Working Capital. Leave blank for a pure DIMENSION MODE query.
                     label: "program"
                     is_required: False
                     is_user_input: False
-                                                                                                                                        
+
             outputs:
                 "Options": object
                     description: |
@@ -751,10 +750,18 @@ subagent competing_grants:
                 with program=...
                 with country=...
                 with fiscalYear=...
+                with dimensionValue=...
+                with dimensionName=...
+                with extraDimensionValue=...
+                with extraDimensionName=...
             get_allocations: @actions.get_allocations
                 with program=...
                 with country=...
                 with fiscalYear=...
+                with dimensionValue=...
+                with dimensionName=...
+                with extraDimensionValue=...
+                with extraDimensionName=...
                 with allocationType=...
                 with allocationStatus=...
                 with opportunityName=...
@@ -1001,7 +1008,7 @@ subagent ambiguous_question:
 
 connection customer_web_client:
     adaptive_response_allowed: True
-    
+
 modality voice:
     voice_id: "UgBBYS2sOqTuMpoF3BR0"
     outbound_speed: 1.0
