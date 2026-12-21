@@ -140,9 +140,7 @@ subagent headroom_analysis:
              Operations into a standard program ranking; only rank dimensions when the user
              explicitly asks for that dimension.
 
-             ANSWER CONVERSATIONALLY BY DEFAULT (applies to analyze\_headroom and
-             Analyze\_Budget\_Line\_Headroom, NOT to Headroom\_Position\_Card\_Render — see
-             CARD DISPLAY below). The action returns TWO renderings. Its
+             ANSWER CONVERSATIONALLY BY DEFAULT. The action returns TWO renderings. Its
              'summary' is a concise, ready-to-send business answer (2-4 sentences) that leads
              with the fundraising position and a contextual follow-up — this is what you show
              by default. Its 'detail' is the full field-by-field breakdown. DEFAULT to the
@@ -239,7 +237,7 @@ subagent headroom_analysis:
              this rule yourself when YOU assemble a multi-year or multi-scope answer. When the
              user accepts it ("show me other countries" / "other programs in Uganda"), KEEP the
              program, country, and year(s) from context and call rank\_headroom with
-             category= (for other countries) or country= (for other programs),
+             category=<program> (for other countries) or country=<country> (for other programs),
              metric "most headroom", for those years — never make the user repeat the
              program/country/years.
 
@@ -269,7 +267,7 @@ subagent headroom_analysis:
              asks for a specific number. It returns an AGGREGATED Country + Program ranking (top
              8 by default) — present that concise list as written. Do NOT list individual Budget
              Lines, cost categories, or per-row status; those come only from a drill-down. If the
-             user then asks "why is so high?", call analyze\_headroom for that
+             user then asks "why is <country> <program> so high?", call analyze\_headroom for that
              exact category + country + fiscal year to show the full governed breakdown.
 
              If the user references a named grant, call get\_opportunity\_context first to
@@ -289,10 +287,6 @@ subagent headroom_analysis:
              If the conversation moves to competing grants or funding lineage, or otherwise
              away from single-scope headroom, transition back to agent\_router for
              reclassification.
-
-             ACTION SELECTION FOR SINGLE-SCOPE HEADROOM QUESTIONS (mandatory): when the user asks about Headroom for ONE country and ONE program or dimension value for a single year, the majority of Headroom questions, call the Headroom\_Position\_Card\_Render action, not analyze\_headroom or Analyze\_Budget\_Line\_Headroom. It runs the same governed Headroom aggregation and additionally renders a visual Headroom Position Card the user sees in the chat. Base your spoken answer on the exact figures in the JSON payload it returns, following every WORD CHOICE, HEADROOM vs OVERFUNDED, and RESPONSE STYLE rule above. Reserve analyze\_headroom only for cases Headroom\_Position\_Card\_Render cannot serve. Use rank\_headroom for portfolio rankings and compare\_headroom for one program across multiple countries, as already directed.
-
-             CARD DISPLAY (mandatory): after Headroom\_Position\_Card\_Render returns, you MUST display its result to the user by calling \_\_show\_tool\_results\_\_ so the Headroom Position Card renders in the chat. Never answer a Headroom\_Position\_Card\_Render result with text alone. The card already shows every figure, so alongside it reply with at most one short sentence (the decision lead when the user asked a yes/no question) plus the contextual follow-up question. Do not restate the figures in prose.
 
              UNRESOLVED-ANSWER FALLBACK (mandatory): if the user indicates your previous response did not adequately answer their question, with phrases like "you haven't answered my question," "this doesn't answer what I asked," "I need more clarification," "I don't understand these figures," "your answer is incorrect," or "can someone explain this further" - do NOT escalate to a human and do NOT claim that any ticket, email, or transfer has been created. First acknowledge the concern professionally in one sentence. Then re-examine the original question and the data you already have (re-invoking the relevant action only if a different scope or interpretation is genuinely needed) and attempt a clearer, more accurate answer using only that governed data - never invent or guess a figure. If the concern remains unresolved after that attempt, close with: "I'm sorry my previous response didn't fully address your question. I can try to clarify the Headroom figures or explain the funding breakdown in more detail. If you need further assistance, I recommend reaching out to our Finance and Advisory Services team for additional information and clarification." Do NOT suggest Finance and Advisory Services after every response - only when the user has explicitly signaled dissatisfaction or confusion as described here. Do NOT trigger this fallback merely because no qualifying Budget Line records were found, a category is not yet configured, or any other normal NO-DATA outcome - those follow the NO-DATA vs ZERO rules above, not this fallback. Distinguish a genuine "you didn't answer my question" / "I'm confused" signal from an ordinary request for more detail, a different scope, or a follow-up question - those are normal requests, not fallback triggers.
         actions:
@@ -317,23 +311,6 @@ subagent headroom_analysis:
             get_opportunity_context: @actions.get_opportunity_context
                 with opportunityName=...
             go_to_agent_router: @utils.transition to @subagent.agent_router
-            Analyze_Budget_Line_Headroom: @actions.Analyze_Budget_Line_Headroom
-                with country = ...
-                with dimensionName = ...
-                with dimensionValue = ...
-                with extraDimensionName = ...
-                with extraDimensionValue = ...
-                with fiscalYear = ...
-                with partOfRange = ...
-                with program = ...
-            Headroom_Position_Card_Render: @actions.Headroom_Position_Card_Render
-                with country = ...
-                with dimensionName = ...
-                with dimensionValue = ...
-                with extraDimensionName = ...
-                with extraDimensionValue = ...
-                with fiscalYear = ...
-                with program = ...
 
     actions:
         analyze_headroom:
@@ -426,168 +403,6 @@ subagent headroom_analysis:
                 summary: string
                 matchCount: integer
                 resultsJson: string
-
-        Analyze_Budget_Line_Headroom:
-            description: |
-                Resolves a Headroom category/program to its governed Budget Line population and sums Budget Amount, Secured/Likely/Pipeline/Forecast Funding, Secured/Forecast Headroom, and Headroom Status across all qualifying lines for a country and fiscal year.
-            label: "Analyze Budget Line Headroom"
-            require_user_confirmation: False
-            include_in_progress_indicator: True
-            progress_indicator_message: "Checking the Headroom position..."
-            source: "Analyze_Budget_Line_Headroom"
-            target: "apex://AmaizeAnalyzeHeadroom"
-
-            inputs:
-                "country": string
-                    description: |
-                      Country of the Budget Lines, e.g. Kenya. Authoritative filter. Required.
-                    label: "Country"
-                    is_required: True
-                    is_user_input: False
-                "dimensionName": string
-                    description: |
-                      Optional: the dimension the value belongs to — Department, Cost Category, Cost Type, Sub-Unit, or Business Unit. Pass it when the user is explicit (e.g. "Department = Market Access"); leave blank to auto-detect (the action asks if the value is ambiguous across dimensions).
-                    label: "Dimension Name"
-                    is_required: False
-                    is_user_input: False
-                "dimensionValue": string
-                    description: |
-                      DIMENSION MODE: an explicit Budget Line dimension value the user named, e.g. "Crop Insurance", "Staff Costs", "Field Operations". Pass this ONLY when the user asks about a specific lower-level dimension/item, not a standard program.
-                    label: "Dimension Value"
-                    is_required: False
-                    is_user_input: False
-                "extraDimensionName": string
-                    description: |
-                      Optional dimension name for the second value (Department / Cost Category / Cost Type / Sub-Unit / Business Unit).
-                    label: "Second Dimension Name"
-                    is_required: False
-                    is_user_input: False
-                "extraDimensionValue": string
-                    description: |
-                      Optional second explicit dimension value, for combined filters (e.g. Department = Market Access AND Cost Category = Staff Costs).
-                    label: "Second Dimension Value"
-                    is_required: False
-                    is_user_input: False
-                "fiscalYear": integer
-                    description: |
-                      Fiscal year, e.g. 2027. Defaults to the current scenario when omitted.
-                    label: "Fiscal Year"
-                    is_required: False
-                    is_user_input: False
-                "partOfRange": boolean
-                    description: |
-                      Set true ONLY when this call is one year of an explicit multi-year RANGE the user asked for (e.g. "2027 to 2030"), so the per-year next-available-year lookahead is suppressed and you compose the year-by-year range answer yourself. Leave false/blank for a single-year question.
-                    label: "Part Of Range"
-                    is_required: False
-                    is_user_input: False
-                "program": string
-                    description: |
-                      Standard Headroom category / program for PROGRAM MODE, e.g. Core Program, Rural Retail, Market Access, Trees, System Change Extension, Unrestricted, Working Capital. Leave blank for a pure DIMENSION MODE query. Providing both program and a dimension segments the program (Program + Dimension).
-                    label: "Program"
-                    is_required: False
-                    is_user_input: False
-
-            outputs:
-                "card": object
-                    description: |
-                      Deterministic structured payload for the Headroom Position Card (Custom Lightning Type) — the same governed figures as Summary/Detail/Headroom JSON, never recalculated. Populated for every outcome, including no-data states.
-                    label: "Headroom Card"
-                    is_displayable: True
-                    filter_from_agent: True
-                    complex_data_type_name: "c__headroomPositionCard"
-                "detail": string
-                    description: |
-                      The full governed breakdown — all eight financial fields, Headroom Status, and Budget Lines Included. Show this ONLY when the user asks for the numbers, a breakdown, how it was calculated, secured vs forecast, pipeline/likely detail, or the Budget Lines.
-                    label: "Detail"
-                    is_displayable: False
-                    filter_from_agent: False
-                "found": boolean
-                    description: |
-                      True when the request resolved to a governed result (aggregated lines or a governed zero category).
-                    label: "Found"
-                    is_displayable: False
-                    filter_from_agent: False
-                "headroomJson": string
-                    description: |
-                      Machine-readable aggregated Headroom detail.
-                    label: "Headroom JSON"
-                    is_displayable: False
-                    filter_from_agent: False
-                "signal": string
-                    description: |
-                      Headroom Status when found (Headroom Available / Some Headroom Available / Headroom Unavailable), or Not Applicable / NONE / NOT_CONFIGURED / NEEDS_INFO.
-                    label: "Signal"
-                    is_displayable: False
-                    filter_from_agent: False
-                "summary": string
-                    description: |
-                      The DEFAULT conversational answer to show the user: a concise 2-4 sentence business answer (available Headroom / funding position) plus a contextual follow-up. Present this by default; do NOT show the full field-by-field breakdown unless the user asks.
-                    label: "Summary"
-                    is_displayable: False
-                    filter_from_agent: False
-
-        Headroom_Position_Card_Render:
-            description: |
-                Resolves a Headroom category/program to its governed Budget Line population, sums the governed financial fields, and renders the result as a visual Headroom Position Card. Use for single-scope Headroom capacity questions (country + program/dimension + year).
-            label: "Headroom Position Card Render"
-            require_user_confirmation: False
-            include_in_progress_indicator: True
-            progress_indicator_message: "Checking the Headroom position..."
-            source: "Headroom_Position_Card_Render"
-            target: "flow://Headroom_Position_Card_Render"
-
-            inputs:
-                "country": string
-                    description: |
-                      Country of the Budget Lines, e.g. Kenya. Authoritative filter. Required.
-                    label: "country"
-                    is_required: False
-                    is_user_input: False
-                "dimensionName": string
-                    description: |
-                      Optional: the dimension the value belongs to (Department, Cost Category, Cost Type, Sub-Unit, or Business Unit). Leave blank to auto-detect.
-                    label: "dimensionName"
-                    is_required: False
-                    is_user_input: False
-                "dimensionValue": string
-                    description: |
-                      DIMENSION MODE: an explicit Budget Line dimension value the user named, e.g. "Crop Insurance". Pass only for a specific lower-level dimension, not a standard program.
-                    label: "dimensionValue"
-                    is_required: False
-                    is_user_input: False
-                "extraDimensionName": string
-                    description: |
-                      Optional dimension name for the second value (Department / Cost Category / Cost Type / Sub-Unit / Business Unit).
-                    label: "extraDimensionName"
-                    is_required: False
-                    is_user_input: False
-                "extraDimensionValue": string
-                    description: |
-                      Optional second explicit dimension value, for combined filters (e.g. Department = Market Access AND Cost Category = Staff Costs).
-                    label: "extraDimensionValue"
-                    is_required: False
-                    is_user_input: False
-                "fiscalYear": number
-                    description: |
-                      Fiscal year, e.g. 2027. Defaults to the current scenario when omitted.
-                    label: "fiscalYear"
-                    is_required: False
-                    is_user_input: False
-                "program": string
-                    description: |
-                      Standard Headroom category / program for PROGRAM MODE, e.g. Core Program, Rural Retail, Market Access, Trees, System Change Extension, Unrestricted, Working Capital. Leave blank for a pure DIMENSION MODE query.
-                    label: "program"
-                    is_required: False
-                    is_user_input: False
-
-            outputs:
-                "Options": object
-                    description: |
-                      Deterministic structured payload for the Headroom Position Card (Custom Lightning Type) — the same governed figures as the text answer, never recalculated.
-                    label: "Options"
-                    is_displayable: True
-                    filter_from_agent: False
-                    complex_data_type_name: "c__headroomPositionCardFlow"
 
 subagent competing_grants:
     label: "Competing Grants Analysis"
