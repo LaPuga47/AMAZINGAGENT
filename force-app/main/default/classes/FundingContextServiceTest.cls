@@ -88,6 +88,44 @@ private class FundingContextServiceTest {
     }
 
     @isTest
+    static void governedCategoryResolvesToHeadroomPopulation() {
+        // Trees is a governed category (Farm Input Sales + Department = Trees), not a literal
+        // Business Unit. Lineage must trace the same line Headroom aggregates and exclude other
+        // Farm Input Sales departments.
+        Id sid = [SELECT Id FROM Budget_Scenario__c WHERE Is_Current_Scenario__c = true LIMIT 1].Id;
+        Budget_Line__c trees = HeadroomTestData.makeLine(sid, 'Kenya', 'Farm Input Sales - KE',
+            'Input Costs', 'Trees', 'Input Costs', 'Input Costs', -200000, 0, 0, 0);
+        HeadroomTestData.makeLine(sid, 'Kenya', 'Farm Input Sales - KE',
+            'Input Costs', 'Market Access', 'Input Costs', 'Input Costs', -900000, 0, 0, 0);
+
+        BudgetLineDimensions d = new BudgetLineDimensions();
+        d.country = 'Kenya'; d.businessUnit = 'Trees'; d.fiscalYear = '2027';
+
+        Test.startTest();
+        FundingContext fc = new FundingContextService().forBudgetLineScope(d);
+        Test.stopTest();
+
+        System.assertEquals(FundingContext.Status.FOUND_BUDGET_LINE, fc.status);
+        System.assertEquals(1, fc.budgetLines.size(), 'Only the Department = Trees line belongs to Trees');
+        System.assertEquals(trees.Id, fc.budgetLines[0].Id);
+        System.assertEquals('Trees', fc.businessUnit, 'Summary is labelled with the category, not the raw Business Unit');
+    }
+
+    @isTest
+    static void governedCategoryRespectsContradictingDepartment() {
+        Id sid = [SELECT Id FROM Budget_Scenario__c WHERE Is_Current_Scenario__c = true LIMIT 1].Id;
+        HeadroomTestData.makeLine(sid, 'Kenya', 'Farm Input Sales - KE',
+            'Input Costs', 'Trees', 'Input Costs', 'Input Costs', -200000, 0, 0, 0);
+
+        BudgetLineDimensions d = new BudgetLineDimensions();
+        d.country = 'Kenya'; d.businessUnit = 'Trees'; d.fiscalYear = '2027';
+        d.department = 'Market Access';   // explicitly contradicts the Trees rule — must not be overridden
+
+        FundingContext fc = new FundingContextService().forBudgetLineScope(d);
+        System.assertEquals(FundingContext.Status.NOT_FOUND, fc.status);
+    }
+
+    @isTest
     static void opportunityDirectionNotFound() {
         FundingContext fc = new FundingContextService().forOpportunity('Nonexistent Grant Zzzq');
         System.assertEquals(FundingContext.Status.NOT_FOUND, fc.status);
