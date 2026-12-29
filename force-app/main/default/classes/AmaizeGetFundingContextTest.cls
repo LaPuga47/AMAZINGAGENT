@@ -107,6 +107,30 @@ private class AmaizeGetFundingContextTest {
     }
 
     @isTest
+    static void governedCategoryWithPlannerNaDefaultsIsFound() {
+        // "What funds Kenya Trees?" — the planner passes the category name as the business unit and
+        // default-fills cost dimensions with N/A. Trees lines are stored as Farm Input Sales with
+        // Department = Trees, so the action must resolve the governed category.
+        Id sid = [SELECT Id FROM Budget_Scenario__c WHERE Is_Current_Scenario__c = true LIMIT 1].Id;
+        Budget_Line__c line = HeadroomTestData.makeLine(sid, 'Kenya', 'Farm Input Sales - KE',
+            'Input Costs', 'Trees', 'Input Costs', 'Input Costs', -200000, 0, 0, 0);
+        HeadroomTestData.makeAllocations(new List<HeadroomTestData.AllocSpec>{
+            new HeadroomTestData.AllocSpec('Secured', 29000)
+        }, line.Id, 'Kenya', 'Farm Input Sales - KE');
+
+        AmaizeGetFundingContext.Request req = new AmaizeGetFundingContext.Request();
+        req.country = 'Kenya'; req.businessUnit = 'Trees'; req.fiscalYear = 2027;
+        req.subUnit = 'N/A'; req.department = 'N/A'; req.costType = 'N/A'; req.costCategory = 'N/A';
+
+        Test.startTest();
+        AmaizeGetFundingContext.Result res = run(req);
+        Test.stopTest();
+
+        System.assertEquals(true, res.found, res.summary);
+        System.assert(res.summary.contains('Funding Context — Trees in Kenya'), res.summary);
+    }
+
+    @isTest
     static void needsInfoWhenNothingProvided() {
         AmaizeGetFundingContext.Result res = run(new AmaizeGetFundingContext.Request());
         System.assertEquals(false, res.found);
