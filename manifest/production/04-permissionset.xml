@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Production step 4: user access. Deploy only after the agent is published (it grants agentAccesses to A_maize_ing_Headroom). -->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>Headroom_Agent_Read</members>
+        <name>PermissionSet</name>
+    </types>
+    <version>67.0</version>
+</Package>

@@ -12,8 +12,8 @@ private class AllocationSelectorTest {
         Budget_Scenario__c s = HeadroomTestData.makeCurrentScenario();
         Budget_Line__c line = HeadroomTestData.makeLine(s.Id, 'Uganda', 'Farm Input Sales',
             'N/A', 'N/A', 'N/A', 'N/A', -1000000, 0, 0, 0);
-        // Restriction dims use a Cost Category no Budget Line has, so the linking flow
-        // will NOT overwrite the explicit direct link we set here.
+        // Restriction dims match no Budget Line's key, so the linking automation (flow or
+        // factory emulation) will NOT overwrite the explicit direct link we set here.
         HeadroomTestData.makeAllocation('Secured', 500000, line.Id,
             'Kenya', 'Core Program - KE', 'N/A', 'N/A', 'N/A', 'N/A');
 
@@ -35,7 +35,7 @@ private class AllocationSelectorTest {
         Budget_Scenario__c s = HeadroomTestData.makeCurrentScenario();
 
         // 1) Create the allocation BEFORE the matching Budget Line exists, so the linking
-        //    flow finds no match and leaves Budget_Line__c null.
+        //    automation finds no match and leaves Budget_Line__c null.
         HeadroomTestData.makeAllocation('Likely', 200000, null,
             'Kenya', 'Core Program - KE', 'N/A', 'N/A', 'N/A', 'N/A');
 

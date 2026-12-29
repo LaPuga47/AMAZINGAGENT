@@ -44,12 +44,25 @@ public with sharing class FundingContextService {
             return fc;
         }
         List<Budget_Line__c> scope = lines.findByDimensions(d);
+        String scopeLabel = d.businessUnit;
+        if (scope == null || scope.isEmpty()) {
+            // The literal Business Unit matched nothing. If the value names a governed Headroom
+            // category (e.g. "Trees" = Farm Input Sales + Department Trees), trace the SAME Budget
+            // Line population Headroom and Competing Grants Analysis use, so lineage never reports
+            // "no Budget Line" for a scope the Headroom answer just found.
+            HeadroomCategoryResolver.Rule rule = HeadroomCategoryResolver.resolve(d.businessUnit);
+            BudgetLineDimensions governed = governedDimensions(d, rule);
+            if (governed != null) {
+                scope = lines.findByGovernedScope(governed);
+                scopeLabel = rule.label;
+            }
+        }
         if (scope == null || scope.isEmpty()) {
             fc.status = FundingContext.Status.NOT_FOUND;
             return fc;
         }
 
-        fc.country = d.country; fc.businessUnit = d.businessUnit; fc.fiscalYear = d.fiscalYear;
+        fc.country = d.country; fc.businessUnit = scopeLabel; fc.fiscalYear = d.fiscalYear;
         fc.budgetLines = scope;
 
         Set<Id> lineIds = new Set<Id>();
@@ -71,6 +84,7 @@ public with sharing class FundingContextService {
         fc.allocations = dedupeAllocations(all);
 
         analyseGraph(fc);
+        resolveGuardians(fc);
         fc.severity = CompetingGrantsService.severityFor(fc.securedHeadroom, fc.combinedCompeting, fc.probWeightedCompeting);
         fc.status = FundingContext.Status.FOUND_BUDGET_LINE;
         return fc;
@@ -115,8 +129,32 @@ public with sharing class FundingContextService {
             if (fc.currencyIsoCode == null) { fc.currencyIsoCode = a.CurrencyIsoCode; }
         }
         countDataQuality(fc);
+        resolveGuardians(fc);
         fc.status = FundingContext.Status.FOUND_OPPORTUNITY;
         return fc;
+    }
+
+    /**
+     * The governed-category filter for a lineage scope, or null when the Business Unit is not a
+     * governed category (literal values keep their literal-only behaviour). The rule supplies the
+     * Business Unit base and any required Department; explicitly supplied cost dimensions still
+     * narrow it. A supplied Department that contradicts the rule's Department yields null (no
+     * match) rather than silently overriding what the user asked for.
+     */
+    private static BudgetLineDimensions governedDimensions(BudgetLineDimensions d, HeadroomCategoryResolver.Rule rule) {
+        if (rule == null || rule.mode != HeadroomCategoryResolver.Mode.NORMAL) { return null; }
+        if (d.department != null && rule.department != null && !d.department.equalsIgnoreCase(rule.department)) {
+            return null;
+        }
+        BudgetLineDimensions g = new BudgetLineDimensions();
+        g.country = d.country;
+        g.fiscalYear = d.fiscalYear;
+        g.businessUnit = rule.businessUnitBase;
+        g.department = (rule.department != null) ? rule.department : d.department;
+        g.subUnit = d.subUnit;
+        g.costType = d.costType;
+        g.costCategory = d.costCategory;
+        return g.normalize();
     }
 
     /* ---------------- shared helpers ---------------- */
@@ -132,6 +170,25 @@ public with sharing class FundingContextService {
         }
         fc.potentialExcess = fc.combinedCompeting - fc.securedHeadroom;
         countDataQuality(fc);
+    }
+
+    /**
+     * Relationship Manager (donor Account Guardian) for every grant in the graph, in ONE bulk
+     * lookup. Optional context — never affects the financial figures or the status.
+     */
+    private void resolveGuardians(FundingContext fc) {
+        Set<Id> accountIds = new Set<Id>();
+        if (fc.focusOpportunity != null && fc.focusOpportunity.AccountId != null) {
+            accountIds.add(fc.focusOpportunity.AccountId);
+        }
+        for (Allocation__c a : fc.allocations) {
+            if (a.Restriction__r != null && a.Restriction__r.Gift_Commitment__r != null
+                    && a.Restriction__r.Gift_Commitment__r.Opportunity != null
+                    && a.Restriction__r.Gift_Commitment__r.Opportunity.AccountId != null) {
+                accountIds.add(a.Restriction__r.Gift_Commitment__r.Opportunity.AccountId);
+            }
+        }
+        fc.guardianByAccountId = GuardianResolver.namesByAccountId(accountIds);
     }
 
     private void countDataQuality(FundingContext fc) {
@@ -167,7 +224,7 @@ public with sharing class FundingContextService {
             i++;
         }
         binds.put('lim', 200);
-        String soql = 'SELECT Id, Name, Amount, StageName, Probability, CloseDate, Guardian__c, Account.Name '
+        String soql = 'SELECT Id, Name, Amount, StageName, Probability, CloseDate, AccountId, Account.Name '
             + 'FROM Opportunity WHERE StageName != \'Closed Lost\' AND ' + String.join(likes, ' AND ')
             + ' LIMIT :lim';
         List<Opportunity> candidates = Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE);

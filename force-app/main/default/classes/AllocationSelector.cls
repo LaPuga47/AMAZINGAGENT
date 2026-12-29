@@ -10,6 +10,10 @@
  *   2. byMatchKeyUnlinked — the approved Match Key (Allocation_Match_Key__c equals
  *      Budget_Line__c.Budget_Line_Unique_Key__c), for allocations not yet linked.
  * This class does NOT invent a new matching algorithm; it reuses the org's keys.
+ *
+ * The Relationship Manager is NOT read here: it lives on the donor Account's Guardian and is
+ * resolved separately (GuardianResolver), so a user without access to that optional field
+ * still gets the allocation data they are authorized to see.
  */
 public with sharing class AllocationSelector implements IAllocationSelector {
 
@@ -26,7 +30,6 @@ public with sharing class AllocationSelector implements IAllocationSelector {
         'Restriction__r.Gift_Commitment__r.Opportunity.Probability, ' +
         'Restriction__r.Gift_Commitment__r.Opportunity.StageName, ' +
         'Restriction__r.Gift_Commitment__r.Opportunity.CloseDate, ' +
-        'Restriction__r.Gift_Commitment__r.Opportunity.Guardian__c, ' +
         'Restriction__r.Gift_Commitment__r.Opportunity.AccountId, ' +
         'Restriction__r.Gift_Commitment__r.Opportunity.Account.Name';
 

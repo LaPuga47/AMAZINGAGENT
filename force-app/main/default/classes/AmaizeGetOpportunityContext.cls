@@ -28,6 +28,11 @@
  *
  * The LLM quotes the grant NAME from the conversation; Apex resolves the record
  * (per the platform rule that the model passes names, not record Ids). Read-only.
+ *
+ * Security: `with sharing` and every query runs in USER_MODE (sharing, CRUD and FLS
+ * enforced) with bind variables — no string-concatenated user input. The Relationship
+ * Manager is the donor Account's Guardian (GuardianResolver), shown only when the running
+ * user can see it; a missing Guardian never blocks the answer.
  */
 public with sharing class AmaizeGetOpportunityContext {
 
@@ -103,8 +108,13 @@ public with sharing class AmaizeGetOpportunityContext {
             }
         }
 
+        // Relationship Manager (donor Account Guardian) for every candidate grant, in ONE lookup.
+        Set<Id> accountIds = new Set<Id>();
+        for (Opportunity o : oppById.values()) { if (o.AccountId != null) { accountIds.add(o.AccountId); } }
+        Map<Id, String> guardianByAccount = GuardianResolver.namesByAccountId(accountIds);
+
         for (Request req : requests) {
-            Result res = answerOne(req, oppById, pairsByOpp);
+            Result res = answerOne(req, oppById, pairsByOpp, guardianByAccount);
             res.summary = AmaizeFormat.spaceFollowUp(res.summary);
             results.add(res);
         }
@@ -124,18 +134,22 @@ public with sharing class AmaizeGetOpportunityContext {
     /**
      * Load the candidate restrictions in a single query. We turn each request's grant name
      * into significant words and require the grant Name to contain all of them (one LIKE
-     * per word), OR-ing the requests together. Tokens are alphanumeric-only (see
-     * AmaizeMatch.significantTokens), so they embed safely in the LIKE clauses.
+     * per word), OR-ing the requests together. Each token is passed as a bind variable
+     * (never concatenated into the SOQL), and the query runs in USER_MODE.
      */
     private static List<Restriction__c> loadCandidates(List<Request> requests) {
         List<String> orClauses = new List<String>();
+        Map<String, Object> binds = new Map<String, Object>();
+        Integer n = 0;
         for (Request req : requests) {
             if (req == null || String.isBlank(req.opportunityName)) { continue; }
             List<String> toks = AmaizeMatch.significantTokens(req.opportunityName);
             if (toks.isEmpty()) { continue; }
             List<String> likes = new List<String>();
             for (String t : toks) {
-                likes.add('Gift_Commitment__r.Opportunity.Name LIKE \'%' + t + '%\'');
+                String key = 'tok' + n++;
+                likes.add('Gift_Commitment__r.Opportunity.Name LIKE :' + key);
+                binds.put(key, '%' + t + '%');
             }
             orClauses.add('(' + String.join(likes, ' AND ') + ')');
         }
@@ -151,18 +165,18 @@ public with sharing class AmaizeGetOpportunityContext {
           + 'Gift_Commitment__r.Opportunity.CloseDate, '
           + 'Gift_Commitment__r.Opportunity.Amount, '
           + 'Gift_Commitment__r.Opportunity.StageName, '
-          + 'Gift_Commitment__r.Opportunity.Guardian__c '
+          + 'Gift_Commitment__r.Opportunity.AccountId '
           + 'FROM Restriction__c '
           + 'WHERE Gift_Commitment__r.OpportunityId != null '
           + 'AND Gift_Commitment__r.Opportunity.StageName != \'Closed Lost\' '
           + 'AND (' + String.join(orClauses, ' OR ') + ') '
           + 'LIMIT 2000';
-        return Database.query(soql);
+        return Database.queryWithBinds(soql, binds, AccessLevel.USER_MODE);
     }
 
     /** Resolve one named grant and return its context. */
     private static Result answerOne(Request req, Map<Id, Opportunity> oppById,
-            Map<Id, List<CountryProgram>> pairsByOpp) {
+            Map<Id, List<CountryProgram>> pairsByOpp, Map<Id, String> guardianByAccount) {
         Result r = new Result();
 
         // Match by tokens, not by exact substring: the RM rarely types punctuation
@@ -250,7 +264,8 @@ public with sharing class AmaizeGetOpportunityContext {
             + ', program ' + r.program
             + ', stage ' + o.StageName
             + ', amount ' + AmaizeFormat.money(o.Amount)
-            + (String.isNotBlank(o.Guardian__c) ? ', RM ' + o.Guardian__c : '') + '.';
+            + (o.AccountId != null && String.isNotBlank(guardianByAccount.get(o.AccountId))
+                ? ', RM ' + guardianByAccount.get(o.AccountId) : '') + '.';
         return r;
     }
 

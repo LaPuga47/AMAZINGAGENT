@@ -38,6 +38,9 @@ private class HeadroomKeyBuilderTest {
             'A null dimensions object must not throw');
     }
 
+    // With the composite-key flow active this compares against the org-generated key; where it
+    // is inactive, against the factory's emulation of the same rule. The flow-only parity check
+    // is HeadroomAutomationIntegrationTest.compositeKeyFlowMatchesApexKeyBuilder.
     @isTest
     static void matchesRealBudgetLineUniqueKey() {
         Budget_Scenario__c s = HeadroomTestData.makeCurrentScenario();
@@ -55,5 +58,43 @@ private class HeadroomKeyBuilderTest {
 
         System.assertEquals(bl.Budget_Line_Unique_Key__c, HeadroomKeyBuilder.build(d),
             'Apex-built key must equal the org-generated Budget_Line_Unique_Key__c');
+    }
+
+    /* ---------------- BudgetLineDimensions.suppliedPhrases ---------------- */
+
+    @isTest
+    static void suppliedPhrasesListsAllSevenInKeyOrder() {
+        BudgetLineDimensions d = new BudgetLineDimensions();
+        d.fiscalYear = '2027'; d.country = 'Kenya'; d.businessUnit = 'Core Program';
+        d.subUnit = 'Field'; d.department = 'Extension'; d.costType = 'Staff'; d.costCategory = 'Crop Insurance';
+        System.assertEquals(new List<String>{
+            'fiscal year 2027', 'country Kenya', 'business unit Core Program', 'sub-unit Field',
+            'department Extension', 'cost type Staff', 'cost category Crop Insurance'
+        }, d.suppliedPhrases(), 'one phrase per supplied dimension, in the fixed dimension order');
+    }
+
+    @isTest
+    static void suppliedPhrasesOmitsMissingDimensions() {
+        BudgetLineDimensions d = new BudgetLineDimensions();
+        d.country = 'Rwanda'; d.department = 'Extension';
+        System.assertEquals(new List<String>{ 'country Rwanda', 'department Extension' }, d.suppliedPhrases(),
+            'only the supplied dimensions, still in dimension order');
+    }
+
+    @isTest
+    static void suppliedPhrasesEmptyWhenNothingSupplied() {
+        System.assertEquals(0, new BudgetLineDimensions().suppliedPhrases().size(), 'no dimensions -> no phrases');
+        BudgetLineDimensions blanks = new BudgetLineDimensions();
+        blanks.fiscalYear = '  '; blanks.country = ''; blanks.businessUnit = null;
+        System.assertEquals(0, blanks.normalize().suppliedPhrases().size(),
+            'blank values normalize to missing, so they produce no phrases');
+    }
+
+    @isTest
+    static void suppliedPhrasesKeepsExplicitNotApplicable() {
+        BudgetLineDimensions d = new BudgetLineDimensions();
+        d.fiscalYear = ' 2027 '; d.subUnit = 'N/A'; d.costCategory = ' N/A ';
+        System.assertEquals(new List<String>{ 'fiscal year 2027', 'sub-unit N/A', 'cost category N/A' },
+            d.normalize().suppliedPhrases(), 'N/A is a real value; values are trimmed by normalize()');
     }
 }

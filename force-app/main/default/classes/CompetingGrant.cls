@@ -12,7 +12,7 @@ public with sharing class CompetingGrant {
     public String opportunityName;
     public Id accountId;            // donor
     public String donorName;
-    public String owner;            // Opportunity.Guardian__c
+    public String owner;            // Relationship Manager: Account.Account_Guardian__r.Name (GuardianResolver; null if none/inaccessible)
     public String stage;
     public Decimal probability;
     public Date closeDate;

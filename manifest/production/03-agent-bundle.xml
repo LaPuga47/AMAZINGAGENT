@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Production step 3: agent authoring bundle (source of 1AFull v48 / PartCopy v2). Normally delivered by `sf agent publish authoring-bundle`. -->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>A_maize_ing_Headroom</members>
+        <name>AiAuthoringBundle</name>
+    </types>
+    <version>67.0</version>
+</Package>
