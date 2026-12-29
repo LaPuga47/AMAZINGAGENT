@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- OPTIONAL, separate approval (shared automation): adds Allocation_Status__c to the Secured Funding rollup's criteria fields, as already done in PartCopy. -->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>dlrs__LookupRollupSummary2.Budget_Line_Secured_Funding</members>
+        <name>CustomMetadata</name>
+    </types>
+    <version>67.0</version>
+</Package>
